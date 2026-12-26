@@ -32,7 +32,7 @@ cargo fmt
 ### Development Requirements
 - Rust 1.85.0 or later
 - The crate uses edition 2024
-- Default feature: `chrono` (for date/time conversions)
+- Optional features: `chrono` (default, for date/time conversions) and `serde` (`no_std`-compatible `Serialize`/`Deserialize` derives)
 
 ## Architecture
 
@@ -81,22 +81,21 @@ The `Id` type automatically handles the distinction when extracting fields.
 ### Module Organization
 
 - **`lib.rs`**: Core types (`Id`, `Frame`, builders), PDU format logic
+- **`error.rs`**: `DecodeError`, `Signal<T>`, and J1939 indicator classifiers (`classify_2bit`, `classify_u8`, `classify_u16`, `classify_u32`)
 - **`pgn.rs`**: Parameter Group Number (PGN) enum with all standard PGNs
-- **`protocol.rs`**: Helper functions for common J1939 messages (request, address_claimed, acknowledgement, commanded_address)
-- **`transport.rs`**: Transport protocol for multi-frame messages (`BroadcastTransport`)
-- **`spn.rs`**: Suspect Parameter Numbers - data structures for specific PGN payloads (`TimeDate`, `ElectronicEngineController1Message`, etc.)
-- **`diagnostic.rs`**: Diagnostic message structures (DM1, DM2, etc.)
-- **`name.rs`**: NAME field structure for address claiming
+- **`protocol.rs`**: Helper functions for common J1939 messages (`request`, `try_request_from_pdu`, `address_claimed`, `acknowledgement`, `commanded_address`, `clear_previously_active_dtcs`, `clear_active_dtcs`)
+- **`transport.rs`**: Transport protocol for multi-frame messages (`BroadcastTransport` with `Iterator`, `PeerTransport` RTS/CTS/DT/EOM_ACK/Abort state machine, `ConnectionManagementMessage`, `AbortReason`)
+- **`spn.rs`**: Suspect Parameter Numbers - data structures for specific PGN payloads (`TimeDate`, `ElectronicEngineController1Message`, `CruiseControlVehicleSpeedMessage`, `DashDisplayMessage`, `EngineHoursRevolutionsMessage`, `ElectronicTransmissionController1Message`, `ElectronicTransmissionController2Message`, zero-alloc `VehicleIdentificationMessage`, `ComponentIdentificationMessage`, `SoftwareIdentificationMessage`, etc.)
+- **`diagnostic.rs`**: Diagnostic message structures (`Message1`, multi-DTC `DiagnosticMessage`, `DiagnosticTroubleCode`, `LampStatuses`, `FailureModeIdentifier`)
+- **`name.rs`**: NAME field structure for address claiming (`Name::try_from_bytes`, `to_u64`/`from_u64`, `Ord` arbitration)
 - **`sa.rs`**: Source address definitions
 - **`slots.rs`**: Bit slot extraction utilities
 
 ### Transport Protocol
 
-For messages larger than 8 bytes, use `BroadcastTransport`:
-- Automatically splits data into multiple frames
-- First frame is TP.CM (Connection Management) with total size and packet count
-- Subsequent frames are TP.DT (Data Transfer) with sequence numbers
-- Supports up to 1785 bytes (`DATA_MAX_LENGTH`)
+For messages larger than 8 bytes (up to 1785 bytes, `DATA_MAX_LENGTH`):
+- Use `BroadcastTransport` for broadcast BAM transfers (`TP.CM_BAM` + `TP.DT`, implements `Iterator<Item = Frame>`)
+- Use `PeerTransport` for peer-to-peer connection-mode transfers (`RTS` / `CTS` / `DT` / `EOM_ACK` / `Abort`)
 
 ### Code Quality Constraints
 
@@ -110,11 +109,11 @@ When making changes, ensure code passes clippy and doesn't introduce warnings.
 
 ### Testing
 
-Tests are inline with `#[cfg(test)]` blocks in each module. Test coverage includes:
+Tests are inline with `#[cfg(test)]` blocks in each module plus integration tests in `tests/dump_roundtrip.rs`. Test coverage includes:
 - ID encoding/decoding for both PDU1 and PDU2 formats
 - Frame building with various PGNs
-- Transport protocol message fragmentation and reassembly
-- SPN data structure serialization/deserialization
+- Transport protocol BAM and peer-to-peer RTS/CTS fragmentation and reassembly
+- SPN data structure and multi-DTC diagnostic serialization/deserialization
 
 ## Common Patterns
 
@@ -126,8 +125,8 @@ Use the `protocol` module helpers for common message types rather than manually 
 
 ### Working with SPNs
 Use predefined structures in `spn.rs` when available:
-- These provide `from_pdu()` and `to_pdu()` methods
-- Example: `TimeDate`, `ElectronicEngineController1Message`
+- Prefer `try_from_pdu()` for fallible, non-panicking decoding (`Result<Self, DecodeError>`); `from_pdu()` and `to_pdu()` are also available
+- Example: `TimeDate`, `ElectronicEngineController1Message`, `CruiseControlVehicleSpeedMessage`
 
 ### Handling Unknown PGNs
 The `PGN` enum has variants for undefined PGNs:

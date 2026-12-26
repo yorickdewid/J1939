@@ -3,6 +3,7 @@
 #![no_std]
 
 pub mod diagnostic;
+mod error;
 mod name;
 mod pgn;
 pub mod protocol;
@@ -11,6 +12,7 @@ mod slots;
 pub mod spn;
 pub mod transport;
 
+pub use error::*;
 pub use name::*;
 pub use pgn::*;
 pub use sa::*;
@@ -37,14 +39,24 @@ pub const ID_BIT_MASK: u32 = 0x1fff_ffff;
 /// destination address. PDU2 format can only sent broadcasts. The PDU format byte in the identifier
 /// determines the message format. If the PDU format byte is less than 240 (0xF0) then the format is
 /// PDU1 and if it is greater than 239 it is PDU2.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PDUFormat {
     PDU1(u8),
     PDU2(u8),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Id(u32);
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Id {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = u32::deserialize(deserializer)?;
+        Ok(Self::new(raw))
+    }
+}
 
 /// Frame ID
 impl Id {
@@ -54,6 +66,17 @@ impl Id {
     #[must_use]
     pub const fn new(id: u32) -> Self {
         Self(id & ID_BIT_MASK)
+    }
+
+    /// Construct new Frame ID from a raw 29-bit CAN identifier, rejecting bits above bit 28.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if `id > ID_BIT_MASK` (`0x1FFF_FFFF`).
+    pub const fn try_new(id: u32) -> Result<Self, DecodeError> {
+        if id > ID_BIT_MASK {
+            return Err(DecodeError::InvalidData);
+        }
+        Ok(Self(id))
     }
 
     /// Return ID as raw integer.
@@ -72,25 +95,27 @@ impl Id {
     #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn priority(&self) -> u8 {
-        (self.0 >> 26) as u8
+    pub const fn priority(&self) -> u8 {
+        ((self.0 >> 26) & 0x7) as u8
     }
 
     /// Extended data page (EDP)
     ///
     /// Returns the extended data page bit of the frame ID.
+    #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn extended_data_page(&self) -> u8 {
+    pub const fn extended_data_page(&self) -> u8 {
         ((self.0 >> 25) & 0x1) as u8
     }
 
     /// Data page (DP)
     ///
     /// Returns the data page bit of the frame ID.
+    #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn data_page(&self) -> u8 {
+    pub const fn data_page(&self) -> u8 {
         ((self.0 >> 24) & 0x1) as u8
     }
 
@@ -106,8 +131,9 @@ impl Id {
     ///
     /// Returns the raw 18-bit parameter group number of the frame ID, including the
     /// Extended Data Page (EDP) and Data Page (DP) bits.
+    #[inline]
     #[must_use]
-    pub fn pgn_raw(&self) -> u32 {
+    pub const fn pgn_raw(&self) -> u32 {
         match self.pdu_format() {
             PDUFormat::PDU1(_) => (self.0 >> 8) & 0x3_ff00,
             PDUFormat::PDU2(_) => (self.0 >> 8) & 0x3_ffff,
@@ -117,9 +143,10 @@ impl Id {
     /// PDU Format (PF)
     ///
     /// Returns the PDU format of the frame ID.
+    #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn pdu_format(&self) -> PDUFormat {
+    pub const fn pdu_format(&self) -> PDUFormat {
         let format: u8 = ((self.0 >> 16) & 0xff) as u8;
         if format < 0xf0 {
             PDUFormat::PDU1(format)
@@ -131,10 +158,11 @@ impl Id {
     /// Test if the frame is a broadcast frame
     ///
     /// Returns true if the frame is a broadcast frame, false otherwise.
+    #[inline]
     #[must_use]
-    pub fn is_broadcast(&self) -> bool {
+    pub const fn is_broadcast(&self) -> bool {
         match self.pdu_format() {
-            PDUFormat::PDU1(_) => self.destination_address() == Some(0xff),
+            PDUFormat::PDU1(_) => self.pdu_specific() == 0xff,
             PDUFormat::PDU2(_) => true,
         }
     }
@@ -144,8 +172,9 @@ impl Id {
     /// Returns the destination address of the frame ID.
     ///
     /// The destination address is only available on PDU1 frames.
+    #[inline]
     #[must_use]
-    pub fn destination_address(&self) -> Option<u8> {
+    pub const fn destination_address(&self) -> Option<u8> {
         match self.pdu_format() {
             PDUFormat::PDU1(_) => Some(self.pdu_specific()),
             PDUFormat::PDU2(_) => None,
@@ -157,8 +186,9 @@ impl Id {
     /// Returns the group extension of the frame ID.
     ///
     /// The group extension is only available on PDU2 frames.
+    #[inline]
     #[must_use]
-    pub fn group_extension(&self) -> Option<u8> {
+    pub const fn group_extension(&self) -> Option<u8> {
         match self.pdu_format() {
             PDUFormat::PDU2(_) => Some(self.pdu_specific()),
             PDUFormat::PDU1(_) => None,
@@ -168,19 +198,35 @@ impl Id {
     /// PDU Specific (PS)
     ///
     /// Returns the PDU specific value of the frame ID.
+    #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn pdu_specific(&self) -> u8 {
+    pub const fn pdu_specific(&self) -> u8 {
         ((self.0 >> 8) & 0xff) as u8
     }
 
     /// Device Source Address (SA)
     ///
     /// Returns the source address of the frame ID.
+    #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn source_address(&self) -> u8 {
+    pub const fn source_address(&self) -> u8 {
         (self.0 & 0xff) as u8
+    }
+
+    /// Returns `true` if the source address is the SAE J1939-81 Null Address (`0xFE`).
+    #[inline]
+    #[must_use]
+    pub const fn is_null_source(&self) -> bool {
+        self.source_address() == PDU_ERROR
+    }
+
+    /// Returns `true` if the source address is the invalid Global Address (`0xFF`).
+    #[inline]
+    #[must_use]
+    pub const fn is_global_source(&self) -> bool {
+        self.source_address() == PDU_NOT_AVAILABLE
     }
 }
 
@@ -222,19 +268,26 @@ impl IdBuilder {
     /// Construct ID builder from PGN.
     #[must_use]
     pub fn from_pgn(pgn: PGN) -> Self {
+        Self::from_pgn_raw(pgn.into())
+    }
+
+    /// Construct ID builder from a raw 18-bit PGN in `const` contexts.
+    #[inline]
+    #[must_use]
+    pub const fn from_pgn_raw(pgn: u32) -> Self {
         Self {
             priority: 6,
-            pgn: pgn.into(),
+            pgn: pgn & 0x3_ffff,
             source_address: 0,
             destination_address: 0,
         }
     }
 
-    /// Set the priority.
+    /// Set the priority (clamped to `0..=7`).
     #[inline]
     #[must_use]
-    pub fn priority(mut self, priority: u8) -> Self {
-        self.priority = priority.min(7);
+    pub const fn priority(mut self, priority: u8) -> Self {
+        self.priority = if priority > 7 { 7 } else { priority };
         self
     }
 
@@ -242,7 +295,7 @@ impl IdBuilder {
     /// Set the sender address.
     #[inline]
     #[must_use]
-    pub fn sa(mut self, address: u8) -> Self {
+    pub const fn sa(mut self, address: u8) -> Self {
         self.source_address = address;
         self
     }
@@ -251,19 +304,20 @@ impl IdBuilder {
     /// Set the destination address.
     #[inline]
     #[must_use]
-    pub fn da(mut self, address: u8) -> Self {
+    pub const fn da(mut self, address: u8) -> Self {
         self.destination_address = address;
         self
     }
 
     /// Build frame ID.
+    #[inline]
     #[must_use]
-    pub fn build(self) -> Id {
+    pub const fn build(self) -> Id {
         let pgn = self.pgn & 0x3_ffff;
-        let mut id = u32::from(self.priority) << 26 | pgn << 8 | u32::from(self.source_address);
+        let mut id = ((self.priority as u32) << 26) | (pgn << 8) | (self.source_address as u32);
 
         if let PDUFormat::PDU1(_) = Id::new(id).pdu_format() {
-            id = (id & !0x0000_ff00) | (u32::from(self.destination_address) << 8);
+            id = (id & !0x0000_ff00) | ((self.destination_address as u32) << 8);
         }
 
         Id::new(id)
@@ -271,14 +325,36 @@ impl IdBuilder {
 }
 
 /// Data frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Frame {
     /// Frame ID.
     id: Id,
     /// PDU.
     pdu: [u8; PDU_MAX_LENGTH],
-    /// PDU length.
-    pdu_length: usize,
+    /// PDU length (`0..=8`).
+    pdu_length: u8,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Frame {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct RawFrame {
+            id: Id,
+            pdu: [u8; PDU_MAX_LENGTH],
+            pdu_length: u8,
+        }
+        let raw = RawFrame::deserialize(deserializer)?;
+        #[allow(clippy::cast_possible_truncation)]
+        let max_len = PDU_MAX_LENGTH as u8;
+        let pdu_length = raw.pdu_length.min(max_len);
+        Ok(Self {
+            id: raw.id,
+            pdu: raw.pdu,
+            pdu_length,
+        })
+    }
 }
 
 impl Frame {
@@ -292,12 +368,14 @@ impl Frame {
     /// # Returns
     ///
     /// A new `Frame` instance.
+    #[inline]
     #[must_use]
-    pub fn new(id: Id, pdu: [u8; PDU_MAX_LENGTH]) -> Self {
+    #[allow(clippy::cast_possible_truncation)]
+    pub const fn new(id: Id, pdu: [u8; PDU_MAX_LENGTH]) -> Self {
         Self {
             id,
             pdu,
-            pdu_length: PDU_MAX_LENGTH,
+            pdu_length: PDU_MAX_LENGTH as u8,
         }
     }
 
@@ -311,13 +389,39 @@ impl Frame {
     /// # Returns
     ///
     /// A new `Frame` instance.
+    #[inline]
     #[must_use]
-    pub fn from_raw(id: u32, pdu: [u8; PDU_MAX_LENGTH]) -> Self {
+    #[allow(clippy::cast_possible_truncation)]
+    pub const fn from_raw(id: u32, pdu: [u8; PDU_MAX_LENGTH]) -> Self {
         Self {
             id: Id::new(id),
             pdu,
-            pdu_length: PDU_MAX_LENGTH,
+            pdu_length: PDU_MAX_LENGTH as u8,
         }
+    }
+
+    /// Construct a frame from an [`Id`] and a variable-length slice (`0..=8` bytes),
+    /// rejecting oversized slices instead of silently truncating them.
+    ///
+    /// Unused bytes beyond `data.len()` are initialized to [`PDU_NOT_AVAILABLE`] (`0xFF`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `data.len() > PDU_MAX_LENGTH` (8).
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn try_from_slice(id: Id, data: &[u8]) -> Result<Self, DecodeError> {
+        if data.len() > PDU_MAX_LENGTH {
+            return Err(DecodeError::InvalidLength {
+                expected: PDU_MAX_LENGTH,
+                actual: data.len(),
+            });
+        }
+        let mut pdu = [PDU_NOT_AVAILABLE; PDU_MAX_LENGTH];
+        pdu[..data.len()].copy_from_slice(data);
+        Ok(Self {
+            id,
+            pdu,
+            pdu_length: data.len() as u8,
+        })
     }
 
     /// Get the ID of the frame.
@@ -327,7 +431,7 @@ impl Frame {
     /// A reference to the `Id` of the frame.
     #[inline]
     #[must_use]
-    pub fn id(&self) -> &Id {
+    pub const fn id(&self) -> &Id {
         &self.id
     }
 
@@ -339,18 +443,23 @@ impl Frame {
     #[inline]
     #[must_use]
     pub fn pdu(&self) -> &[u8] {
-        &self.pdu[..self.pdu_length]
+        &self.pdu[..self.len()]
     }
 
-    /// Returns the length of the PDU data.
+    /// Returns the length of the PDU data (`0..=8`).
     ///
     /// # Returns
     ///
     /// The length of the PDU data.
     #[inline]
     #[must_use]
-    pub fn len(&self) -> usize {
-        self.pdu_length
+    pub const fn len(&self) -> usize {
+        let len = self.pdu_length as usize;
+        if len > PDU_MAX_LENGTH {
+            PDU_MAX_LENGTH
+        } else {
+            len
+        }
     }
 
     /// Returns `true` if the PDU data is empty.
@@ -360,7 +469,7 @@ impl Frame {
     /// `true` if the PDU data is empty, `false` otherwise.
     #[inline]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.pdu_length == 0
     }
 }
@@ -373,7 +482,7 @@ impl core::fmt::Display for Frame {
 
 impl AsRef<[u8]> for Frame {
     fn as_ref(&self) -> &[u8] {
-        &self.pdu[..self.pdu_length]
+        self.pdu()
     }
 }
 
@@ -382,8 +491,8 @@ pub struct FrameBuilder {
     id: Id,
     /// Protocol Data Unit.
     pdu: [u8; PDU_MAX_LENGTH],
-    /// PDU length.
-    pdu_length: usize,
+    /// PDU length (`0..=8`).
+    pdu_length: u8,
 }
 
 impl Default for FrameBuilder {
@@ -406,7 +515,7 @@ impl FrameBuilder {
     /// Set the frame ID.
     #[inline]
     #[must_use]
-    pub fn id(mut self, id: Id) -> Self {
+    pub const fn id(mut self, id: Id) -> Self {
         self.id = id;
         self
     }
@@ -414,26 +523,35 @@ impl FrameBuilder {
     /// Copy PDU data from slice.
     ///
     /// If the source slice is larger than `PDU_MAX_LENGTH` (8 bytes),
-    /// only the first 8 bytes will be copied.
+    /// only the first 8 bytes will be copied. Unused trailing bytes are filled
+    /// with [`PDU_NOT_AVAILABLE`] (`0xFF`).
     #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
     pub fn copy_from_slice(mut self, src: &[u8]) -> Self {
         let pdu_length = src.len().min(PDU_MAX_LENGTH);
         self.pdu[..pdu_length].copy_from_slice(&src[..pdu_length]);
-        self.pdu_length = pdu_length;
+        self.pdu[pdu_length..].fill(PDU_NOT_AVAILABLE);
+        self.pdu_length = pdu_length as u8;
         self
     }
 
-    /// Set PDU length.
+    /// Set PDU length (clamped to `0..=8`).
     #[inline]
     #[must_use]
-    pub fn set_len(mut self, len: usize) -> Self {
-        self.pdu_length = len.min(PDU_MAX_LENGTH);
+    #[allow(clippy::cast_possible_truncation)]
+    pub const fn set_len(mut self, len: usize) -> Self {
+        self.pdu_length = if len > PDU_MAX_LENGTH {
+            PDU_MAX_LENGTH as u8
+        } else {
+            len as u8
+        };
         self
     }
 
     /// Construct frame.
+    #[inline]
     #[must_use]
-    pub fn build(self) -> Frame {
+    pub const fn build(self) -> Frame {
         Frame {
             id: self.id,
             pdu: self.pdu,

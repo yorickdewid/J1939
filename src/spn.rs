@@ -1,9 +1,10 @@
-use crate::{PDU_NOT_AVAILABLE, slots};
+use crate::{DecodeError, PDU_NOT_AVAILABLE, slots};
 
 //
 // Time/Date
 //
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TimeDate {
     /// Year.
     pub year: i32,
@@ -24,31 +25,41 @@ pub struct TimeDate {
 }
 
 impl TimeDate {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 6 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, ref rest @ ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 6,
+                actual: pdu.len(),
+            });
+        };
+        let local_minute_offset = rest.first().copied().and_then(slots::minute_offset::dec);
+        let local_hour_offset = rest.get(1).copied().and_then(slots::hour_offset::dec);
+        Ok(Self {
+            year: i32::from(b5) + 1985,
+            month: u32::from(b3),
+            day: u32::from(b4 >> 2),
+            hour: u32::from(b2),
+            minute: u32::from(b1),
+            second: u32::from(b0 >> 2),
+            local_minute_offset,
+            local_hour_offset,
+        })
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 6 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 6,
-            "TimeDate::from_pdu requires at least 6 bytes, got {}",
-            pdu.len()
-        );
-        let local_minute_offset =
-            if pdu.len() >= 7 { Some(pdu[6]) } else { None }.and_then(slots::minute_offset::dec);
-        let local_hour_offset =
-            if pdu.len() >= 8 { Some(pdu[7]) } else { None }.and_then(slots::hour_offset::dec);
-        Self {
-            year: i32::from(pdu[5]) + 1985,
-            month: u32::from(pdu[3]),
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            day: (f32::from(pdu[4]) * 0.25) as u32,
-            hour: u32::from(pdu[2]),
-            minute: u32::from(pdu[1]),
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            second: (f32::from(pdu[0]) * 0.25) as u32,
-            local_minute_offset,
-            local_hour_offset,
-        }
+        Self::try_from_pdu(pdu).unwrap_or_else(|_| {
+            panic!(
+                "TimeDate::from_pdu requires at least 6 bytes, got {}",
+                pdu.len()
+            )
+        })
     }
 
     #[must_use]
@@ -99,11 +110,27 @@ impl TimeDate {
     }
 }
 
+impl core::fmt::Display for TimeDate {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )?;
+        match (self.local_hour_offset, self.local_minute_offset) {
+            (Some(h), Some(m)) => write!(f, " UTC{h:+03}:{:02}", m.unsigned_abs()),
+            (Some(h), None) => write!(f, " UTC{h:+03}:00"),
+            _ => Ok(()),
+        }
+    }
+}
+
 //
 // Electronic Engine Controller 1
 //
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum EngineTorqueMode {
     NoRequest,
     AcceleratorPedal,
@@ -162,6 +189,7 @@ impl EngineTorqueMode {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum EngineStarterMode {
     StartNotRequested,
     StarterActiveGearNotEngaged,
@@ -217,6 +245,8 @@ impl EngineStarterMode {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ElectronicEngineController1Message {
     /// Engine Torque Mode - SPN 899.
     pub engine_torque_mode: Option<EngineTorqueMode>,
@@ -233,6 +263,20 @@ pub struct ElectronicEngineController1Message {
 }
 
 impl ElectronicEngineController1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 7 {
+            return Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
@@ -285,6 +329,8 @@ impl core::fmt::Display for ElectronicEngineController1Message {
 // Electronic Engine Controller 2
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ElectronicEngineController2Message {
     /// Switch signal which indicates the state of the accelerator pedal 1 low
     /// idle switch.
@@ -306,6 +352,20 @@ pub struct ElectronicEngineController2Message {
 }
 
 impl ElectronicEngineController2Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 4 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 4 {
+            return Err(DecodeError::InvalidLength {
+                expected: 4,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
@@ -362,6 +422,8 @@ impl core::fmt::Display for ElectronicEngineController2Message {
 // Electronic Engine Controller 3
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ElectronicEngineController3Message {
     /// The calculated torque that indicates the amount of torque required by
     /// the basic engine itself added by the loss torque of accessories.
@@ -377,6 +439,20 @@ pub struct ElectronicEngineController3Message {
 }
 
 impl ElectronicEngineController3Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 4 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 4 {
+            return Err(DecodeError::InvalidLength {
+                expected: 4,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
@@ -426,6 +502,7 @@ impl core::fmt::Display for ElectronicEngineController3Message {
 //
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum OverrideControlMode {
     OverrideDisabled,
     SpeedControl,
@@ -457,6 +534,7 @@ impl OverrideControlMode {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RequestedSpeedControlCondition {
     TransientOptimizedDriveLineDisengaged,
     StabilityOptimizedDriveLineDisengaged,
@@ -488,6 +566,7 @@ impl RequestedSpeedControlCondition {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum OverrideControlModePriority {
     HighestPriority,
     HighPriority,
@@ -518,6 +597,8 @@ impl OverrideControlModePriority {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TorqueSpeedControl1Message {
     /// Override control mode - SPN 695
     pub override_control_mode: OverrideControlMode,
@@ -536,6 +617,20 @@ pub struct TorqueSpeedControl1Message {
 }
 
 impl TorqueSpeedControl1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 4 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 4 {
+            return Err(DecodeError::InvalidLength {
+                expected: 4,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
@@ -590,6 +685,8 @@ impl core::fmt::Display for TorqueSpeedControl1Message {
 // Ambient Conditions
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AmbientConditionsMessage {
     /// Barometric pressure.
     pub barometric_pressure: Option<u8>,
@@ -604,6 +701,20 @@ pub struct AmbientConditionsMessage {
 }
 
 impl AmbientConditionsMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -655,6 +766,8 @@ impl core::fmt::Display for AmbientConditionsMessage {
 // Vehicle Position
 //
 
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct VehiclePositionMessage {
     /// Latitude (degrees, -210.0 to +211.1081215).
     pub latitude: Option<f64>,
@@ -663,46 +776,58 @@ pub struct VehiclePositionMessage {
 }
 
 impl VehiclePositionMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            latitude: crate::classify_u32([b0, b1, b2, b3])
+                .ok()
+                .map(|raw| (f64::from(raw) * 1e-7 - 210.0).clamp(-210.0, 211.108_121_5)),
+            longitude: crate::classify_u32([b4, b5, b6, b7])
+                .ok()
+                .map(|raw| (f64::from(raw) * 1e-7 - 210.0).clamp(-210.0, 211.108_121_5)),
+        })
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 8,
-            "VehiclePositionMessage::from_pdu requires at least 8 bytes, got {}",
-            pdu.len()
-        );
-        Self {
-            latitude: if [pdu[0], pdu[1], pdu[2], pdu[3]] == [PDU_NOT_AVAILABLE; 4] {
-                None
-            } else {
-                Some(
-                    (f64::from(u32::from_le_bytes([pdu[0], pdu[1], pdu[2], pdu[3]])) * 1e-7
-                        - 210.0)
-                        .clamp(-210.0, 211.108_121_5),
-                )
-            },
-            longitude: if [pdu[4], pdu[5], pdu[6], pdu[7]] == [PDU_NOT_AVAILABLE; 4] {
-                None
-            } else {
-                Some(
-                    (f64::from(u32::from_le_bytes([pdu[4], pdu[5], pdu[6], pdu[7]])) * 1e-7
-                        - 210.0)
-                        .clamp(-210.0, 211.108_121_5),
-                )
-            },
-        }
+        Self::try_from_pdu(pdu).unwrap_or_else(|_| {
+            panic!(
+                "VehiclePositionMessage::from_pdu requires at least 8 bytes, got {}",
+                pdu.len()
+            )
+        })
     }
 
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
-        let lat_bytes = self.latitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
-            (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32).to_le_bytes()
-        });
-        let lon_bytes = self.longitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
-            (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32).to_le_bytes()
-        });
+        let lat_bytes = match self.latitude {
+            Some(v) if v.is_finite() => {
+                let raw = (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32)
+                    .min(0xFAFF_FFFF);
+                raw.to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 4],
+        };
+        let lon_bytes = match self.longitude {
+            Some(v) if v.is_finite() => {
+                let raw = (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32)
+                    .min(0xFAFF_FFFF);
+                raw.to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 4],
+        };
 
         [
             lat_bytes[0],
@@ -732,6 +857,8 @@ impl core::fmt::Display for VehiclePositionMessage {
 // Fuel Economy
 //
 
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FuelEconomyMessage {
     /// Amount of fuel consumed by engine per unit of time.
     pub fuel_rate: Option<f32>,
@@ -745,57 +872,64 @@ pub struct FuelEconomyMessage {
 }
 
 impl FuelEconomyMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, b6, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            fuel_rate: crate::classify_u16([b0, b1])
+                .ok()
+                .map(|raw| (f32::from(raw) * 0.05).clamp(0.0, 3212.75)),
+            instantaneous_fuel_economy: crate::classify_u16([b2, b3])
+                .ok()
+                .map(|raw| (f32::from(raw) * (1.0 / 512.0)).clamp(0.0, 125.498_05)),
+            average_fuel_economy: crate::classify_u16([b4, b5])
+                .ok()
+                .map(|raw| (f32::from(raw) * (1.0 / 512.0)).clamp(0.0, 125.498_05)),
+            throttle_position: slots::position_level::dec(b6),
+        })
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 7,
-            "FuelEconomyMessage::from_pdu requires at least 7 bytes, got {}",
-            pdu.len()
-        );
-        Self {
-            fuel_rate: if [pdu[0], pdu[1]] == [PDU_NOT_AVAILABLE; 2] {
-                None
-            } else {
-                Some((f32::from(u16::from_le_bytes([pdu[0], pdu[1]])) * 0.05).clamp(0.0, 3212.75))
-            },
-            instantaneous_fuel_economy: if [pdu[2], pdu[3]] == [PDU_NOT_AVAILABLE; 2] {
-                None
-            } else {
-                Some(
-                    (f32::from(u16::from_le_bytes([pdu[2], pdu[3]])) * (1.0 / 512.0))
-                        .clamp(0.0, 125.5),
-                )
-            },
-            average_fuel_economy: if [pdu[4], pdu[5]] == [PDU_NOT_AVAILABLE; 2] {
-                None
-            } else {
-                Some(
-                    (f32::from(u16::from_le_bytes([pdu[4], pdu[5]])) * (1.0 / 512.0))
-                        .clamp(0.0, 125.5),
-                )
-            },
-            throttle_position: slots::position_level::dec(pdu[6]),
-        }
+        Self::try_from_pdu(pdu).unwrap_or_else(|_| {
+            panic!(
+                "FuelEconomyMessage::from_pdu requires at least 7 bytes, got {}",
+                pdu.len()
+            )
+        })
     }
 
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
-        let fuel_rate_bytes = self.fuel_rate.map_or([PDU_NOT_AVAILABLE; 2], |v| {
-            ((v.clamp(0.0, 3212.75) * 20.0 + 0.5) as u16).to_le_bytes()
-        });
-        let inst_bytes = self
-            .instantaneous_fuel_economy
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| {
-                ((v.clamp(0.0, 125.5) * 512.0 + 0.5) as u16).to_le_bytes()
-            });
-        let avg_bytes = self
-            .average_fuel_economy
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| {
-                ((v.clamp(0.0, 125.5) * 512.0 + 0.5) as u16).to_le_bytes()
-            });
+        let fuel_rate_bytes = match self.fuel_rate {
+            Some(v) if v.is_finite() => {
+                (((v.clamp(0.0, 3212.75) * 20.0 + 0.5) as u16).min(0xFAFF)).to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 2],
+        };
+        let inst_bytes = match self.instantaneous_fuel_economy {
+            Some(v) if v.is_finite() => {
+                (((v.clamp(0.0, 125.498_05) * 512.0 + 0.5) as u16).min(0xFAFF)).to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 2],
+        };
+        let avg_bytes = match self.average_fuel_economy {
+            Some(v) if v.is_finite() => {
+                (((v.clamp(0.0, 125.498_05) * 512.0 + 0.5) as u16).min(0xFAFF)).to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 2],
+        };
 
         [
             fuel_rate_bytes[0],
@@ -827,6 +961,8 @@ impl core::fmt::Display for FuelEconomyMessage {
 // Engine Fluid Level/Pressure 1
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EngineFluidLevelPressure1Message {
     /// Gage pressure of fuel in system as delivered from supply pump to the injection pump.
     pub fuel_delivery_pressure: Option<u16>,
@@ -846,6 +982,20 @@ pub struct EngineFluidLevelPressure1Message {
 }
 
 impl EngineFluidLevelPressure1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -901,6 +1051,8 @@ impl core::fmt::Display for EngineFluidLevelPressure1Message {
 // Fuel Consumption (Liquid)
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FuelConsumptionMessage {
     /// Fuel consumed during all or part of a journey.
     pub trip_fuel: Option<u32>,
@@ -909,6 +1061,20 @@ pub struct FuelConsumptionMessage {
 }
 
 impl FuelConsumptionMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -954,6 +1120,8 @@ impl core::fmt::Display for FuelConsumptionMessage {
 // Vehicle Distance
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct VehicleDistanceMessage {
     /// Distance traveled during all or part of a journey.
     pub trip_distance: Option<u32>,
@@ -962,6 +1130,20 @@ pub struct VehicleDistanceMessage {
 }
 
 impl VehicleDistanceMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1007,6 +1189,8 @@ impl core::fmt::Display for VehicleDistanceMessage {
 // ECU History
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ECUHistoryMessage {
     /// Total distance accumulated over the life of the ECU. When the ECU is replaced this value
     /// shall be reset.
@@ -1017,6 +1201,20 @@ pub struct ECUHistoryMessage {
 }
 
 impl ECUHistoryMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1051,6 +1249,8 @@ impl ECUHistoryMessage {
 // High Resolution Vehicle Distance (PGN 65217)
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct HighResolutionVehicleDistanceMessage {
     /// Accumulated distance traveled by the vehicle during its operation (meters).
     pub total_vehicle_distance_m: Option<u64>,
@@ -1059,6 +1259,20 @@ pub struct HighResolutionVehicleDistanceMessage {
 }
 
 impl HighResolutionVehicleDistanceMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1105,6 +1319,7 @@ impl core::fmt::Display for HighResolutionVehicleDistanceMessage {
 //
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DriverWorkingState {
     RestSleeping,
     DriverAvailableShortBreak,
@@ -1138,6 +1353,7 @@ impl DriverWorkingState {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DriverTimeRelatedStates {
     NormalNoLimits,
     Limit1_15minBefore4_5h,
@@ -1182,6 +1398,8 @@ impl DriverTimeRelatedStates {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TachographMessage {
     pub driver1_working_state: Option<DriverWorkingState>, // SPN 1612 (3 bits) at 1.1
     pub driver2_working_state: Option<DriverWorkingState>, // SPN 1613 (3 bits) at 1.4
@@ -1200,6 +1418,20 @@ pub struct TachographMessage {
 }
 
 impl TachographMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1298,12 +1530,28 @@ impl core::fmt::Display for ECUHistoryMessage {
 // Cab Illumination Message
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CabIlluminationMessage {
     /// Commanded backlight brightness level for all cab displays.
     pub illumination_brightness_percent: Option<u8>,
 }
 
 impl CabIlluminationMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 1 byte.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.is_empty() {
+            return Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` is empty.
     #[must_use]
@@ -1347,6 +1595,7 @@ impl core::fmt::Display for CabIlluminationMessage {
 //
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FanDriveState {
     FanOff,
     EngineSystemGeneral,
@@ -1411,6 +1660,8 @@ impl FanDriveState {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FanDriveMessage {
     /// Estimated fan speed as a ratio of the fan drive (current speed) to the fully
     /// engaged fan drive (maximum fan speed). A two state fan (off/on) will use 0% and 100% respectively.
@@ -1422,6 +1673,20 @@ pub struct FanDriveMessage {
 }
 
 impl FanDriveMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 4 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 4 {
+            return Err(DecodeError::InvalidLength {
+                expected: 4,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
@@ -1469,6 +1734,8 @@ impl core::fmt::Display for FanDriveMessage {
 // Shutdown
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ShutdownMessage {
     pub idle_shutdown_has_shutdown_engine: Option<bool>,
     pub idle_shutdown_driver_alert_mode: Option<bool>,
@@ -1487,6 +1754,20 @@ pub struct ShutdownMessage {
 }
 
 impl ShutdownMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 6 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 6 {
+            return Err(DecodeError::InvalidLength {
+                expected: 6,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 6 bytes.
     #[must_use]
@@ -1565,6 +1846,8 @@ impl core::fmt::Display for ShutdownMessage {
 // Power Takeoff Information
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PowerTakeoffInformationMessage {
     /// Temperature of lubricant in device used to transmit engine power to auxiliary equipment.
     pub power_takeoff_oil_temperature: Option<i16>,
@@ -1595,6 +1878,20 @@ pub struct PowerTakeoffInformationMessage {
 }
 
 impl PowerTakeoffInformationMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 7 {
+            return Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
@@ -1662,6 +1959,8 @@ impl core::fmt::Display for PowerTakeoffInformationMessage {
 // Engine Temperature 1
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EngineTemperature1Message {
     /// Temperature of liquid found in engine cooling system.
     pub engine_coolant_temperature: Option<i16>,
@@ -1680,6 +1979,20 @@ pub struct EngineTemperature1Message {
 }
 
 impl EngineTemperature1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1733,6 +2046,8 @@ impl core::fmt::Display for EngineTemperature1Message {
 // Inlet/Exhaust Conditions 1
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InletExhaustConditions1Message {
     /// Exhaust back pressure as a result of particle accumulation on filter media placed in the exhaust stream.
     pub particulate_trap_inlet_pressure: Option<u8>,
@@ -1758,6 +2073,20 @@ pub struct InletExhaustConditions1Message {
 }
 
 impl InletExhaustConditions1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1813,6 +2142,8 @@ impl core::fmt::Display for InletExhaustConditions1Message {
 // Electronic Brake Controller 1
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ElectronicBrakeController1Message {
     /// State signal which indicates that ASR engine control has been commanded to be
     /// active. Active means that ASR actually tries to control the engine. This state signal is independent of other control commands to the
@@ -1886,6 +2217,20 @@ pub struct ElectronicBrakeController1Message {
 }
 
 impl ElectronicBrakeController1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -1983,6 +2328,8 @@ impl core::fmt::Display for ElectronicBrakeController1Message {
 // TANK Information 1
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TankInformation1Message {
     /// A special catalyst uses chemical substance to reach legal requirement for NOX emissions.
     /// This parameter indicates the level within that catalyst tank. 0 % = Empty 100% = Full.
@@ -1990,6 +2337,20 @@ pub struct TankInformation1Message {
 }
 
 impl TankInformation1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 1 byte.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.is_empty() {
+            return Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` is empty.
     #[must_use]
@@ -2032,6 +2393,8 @@ impl core::fmt::Display for TankInformation1Message {
 // Vehicle Electrical Power
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct VehicleElectricalPowerMessage {
     /// Net flow of electrical current into/out of the battery or batteries.
     pub net_battery_current: Option<i8>,
@@ -2048,6 +2411,20 @@ pub struct VehicleElectricalPowerMessage {
 }
 
 impl VehicleElectricalPowerMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -2099,6 +2476,8 @@ impl core::fmt::Display for VehicleElectricalPowerMessage {
 // Engine Fluid Level/Pressure 2
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EngineFluidLevelPressure2Message {
     /// The gage pressure of the engine oil in the hydraulic accumulator that powers an
     /// intensifier used for fuel injection.
@@ -2115,6 +2494,20 @@ pub struct EngineFluidLevelPressure2Message {
 }
 
 impl EngineFluidLevelPressure2Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -2164,6 +2557,8 @@ impl core::fmt::Display for EngineFluidLevelPressure2Message {
 // Reset (PGN 56832)
 //
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResetMessage {
     /// Command signal used to reset the PGNs and parameters as defined in Table `SPN988_A`.
     pub trip_group_1: Option<bool>,
@@ -2191,6 +2586,20 @@ pub struct ResetMessage {
 }
 
 impl ResetMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -2262,6 +2671,7 @@ impl core::fmt::Display for ResetMessage {
 //
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AcknowledgmentType {
     /// Positive Acknowledgment
     Positive,
@@ -2296,6 +2706,8 @@ impl AcknowledgmentType {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AcknowledgmentMessage {
     /// Control byte indicating the type of acknowledgment.
     pub control_byte: Option<AcknowledgmentType>,
@@ -2308,6 +2720,20 @@ pub struct AcknowledgmentMessage {
 }
 
 impl AcknowledgmentMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
@@ -2348,6 +2774,794 @@ impl core::fmt::Display for AcknowledgmentMessage {
             "Acknowledgment: {:?}; Group Function: {}; Address Acknowledged: 0x{:02X}; PGN: {:?}",
             self.control_byte, self.group_function_value, self.address_acknowledged, self.pgn
         )
+    }
+}
+
+//
+// Cruise Control/Vehicle Speed 1 (CCVS1, PGN 65265)
+//
+
+/// Cruise Control States (SPN 527, 3-bit field in CCVS byte 6 bits 5–7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CruiseControlState {
+    /// 000: Off / Disabled
+    OffDisabled,
+    /// 001: Hold
+    Hold,
+    /// 010: Accelerate
+    Accelerate,
+    /// 011: Decelerate
+    Decelerate,
+    /// 100: Resume
+    Resume,
+    /// 101: Set
+    Set,
+    /// 110: Accelerator Override
+    AcceleratorOverride,
+}
+
+impl CruiseControlState {
+    #[must_use]
+    pub fn from_value(value: u8) -> Option<Self> {
+        match value & 0b111 {
+            0 => Some(Self::OffDisabled),
+            1 => Some(Self::Hold),
+            2 => Some(Self::Accelerate),
+            3 => Some(Self::Decelerate),
+            4 => Some(Self::Resume),
+            5 => Some(Self::Set),
+            6 => Some(Self::AcceleratorOverride),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn to_value(self) -> u8 {
+        match self {
+            Self::OffDisabled => 0,
+            Self::Hold => 1,
+            Self::Accelerate => 2,
+            Self::Decelerate => 3,
+            Self::Resume => 4,
+            Self::Set => 5,
+            Self::AcceleratorOverride => 6,
+        }
+    }
+}
+
+/// Cruise Control/Vehicle Speed 1 (CCVS1, PGN 65265).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CruiseControlVehicleSpeedMessage {
+    /// SPN 69: Two Speed Axle Switch.
+    pub two_speed_axle_switch: Option<bool>,
+    /// SPN 70: Parking Brake Switch.
+    pub parking_brake_switch: Option<bool>,
+    /// SPN 1633: Cruise Control Pause Switch.
+    pub cruise_control_pause_switch: Option<bool>,
+    /// SPN 3807: Park Brake Release Inhibit Request.
+    pub park_brake_release_inhibit_request: Option<bool>,
+    /// SPN 84: Wheel-Based Vehicle Speed (`km/h`).
+    pub wheel_based_vehicle_speed: Option<u16>,
+    /// SPN 595: Cruise Control Active.
+    pub cruise_control_active: Option<bool>,
+    /// SPN 596: Cruise Control Enable Switch.
+    pub cruise_control_enable_switch: Option<bool>,
+    /// SPN 597: Brake Switch.
+    pub brake_switch: Option<bool>,
+    /// SPN 598: Clutch Switch.
+    pub clutch_switch: Option<bool>,
+    /// SPN 599: Cruise Control Set Switch.
+    pub cruise_control_set_switch: Option<bool>,
+    /// SPN 600: Cruise Control Coast (Decelerate) Switch.
+    pub cruise_control_coast_switch: Option<bool>,
+    /// SPN 601: Cruise Control Resume Switch.
+    pub cruise_control_resume_switch: Option<bool>,
+    /// SPN 602: Cruise Control Accelerate Switch.
+    pub cruise_control_accelerate_switch: Option<bool>,
+    /// SPN 86: Cruise Control Set Speed (`km/h`).
+    pub cruise_control_set_speed: Option<u8>,
+    /// SPN 976: PTO Governor State (`0..=29`; `30` = error, `31` = not available).
+    pub pto_governor_state: Option<u8>,
+    /// SPN 527: Cruise Control States.
+    pub cruise_control_state: Option<CruiseControlState>,
+    /// SPN 968: Engine Idle Increment Switch.
+    pub engine_idle_increment_switch: Option<bool>,
+    /// SPN 967: Engine Idle Decrement Switch.
+    pub engine_idle_decrement_switch: Option<bool>,
+    /// SPN 966: Engine Test Mode Switch.
+    pub engine_test_mode_switch: Option<bool>,
+    /// SPN 1237: Engine Shutdown Override Switch.
+    pub engine_shutdown_override_switch: Option<bool>,
+}
+
+impl CruiseControlVehicleSpeedMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        assert!(
+            pdu.len() >= 8,
+            "CruiseControlVehicleSpeedMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
+        let pto_raw = pdu[6] & 0x1F;
+        let pto_governor_state = if pto_raw >= 30 { None } else { Some(pto_raw) };
+
+        Self {
+            two_speed_axle_switch: slots::bool_from_value(pdu[0]),
+            parking_brake_switch: slots::bool_from_value(pdu[0] >> 2),
+            cruise_control_pause_switch: slots::bool_from_value(pdu[0] >> 4),
+            park_brake_release_inhibit_request: slots::bool_from_value(pdu[0] >> 6),
+            wheel_based_vehicle_speed: slots::velocity_linear2::dec([pdu[1], pdu[2]]),
+            cruise_control_active: slots::bool_from_value(pdu[3]),
+            cruise_control_enable_switch: slots::bool_from_value(pdu[3] >> 2),
+            brake_switch: slots::bool_from_value(pdu[3] >> 4),
+            clutch_switch: slots::bool_from_value(pdu[3] >> 6),
+            cruise_control_set_switch: slots::bool_from_value(pdu[4]),
+            cruise_control_coast_switch: slots::bool_from_value(pdu[4] >> 2),
+            cruise_control_resume_switch: slots::bool_from_value(pdu[4] >> 4),
+            cruise_control_accelerate_switch: slots::bool_from_value(pdu[4] >> 6),
+            cruise_control_set_speed: slots::velocity_1kmh::dec(pdu[5]),
+            pto_governor_state,
+            cruise_control_state: CruiseControlState::from_value(pdu[6] >> 5),
+            engine_idle_increment_switch: slots::bool_from_value(pdu[7]),
+            engine_idle_decrement_switch: slots::bool_from_value(pdu[7] >> 2),
+            engine_test_mode_switch: slots::bool_from_value(pdu[7] >> 4),
+            engine_shutdown_override_switch: slots::bool_from_value(pdu[7] >> 6),
+        }
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let speed = slots::velocity_linear2::enc(self.wheel_based_vehicle_speed);
+        let pto_bits = self.pto_governor_state.map_or(0x1F, |v| v.min(29));
+        let cc_state_bits = self
+            .cruise_control_state
+            .map_or(0b111, CruiseControlState::to_value);
+
+        [
+            slots::bool_to_value(self.two_speed_axle_switch)
+                | (slots::bool_to_value(self.parking_brake_switch) << 2)
+                | (slots::bool_to_value(self.cruise_control_pause_switch) << 4)
+                | (slots::bool_to_value(self.park_brake_release_inhibit_request) << 6),
+            speed[0],
+            speed[1],
+            slots::bool_to_value(self.cruise_control_active)
+                | (slots::bool_to_value(self.cruise_control_enable_switch) << 2)
+                | (slots::bool_to_value(self.brake_switch) << 4)
+                | (slots::bool_to_value(self.clutch_switch) << 6),
+            slots::bool_to_value(self.cruise_control_set_switch)
+                | (slots::bool_to_value(self.cruise_control_coast_switch) << 2)
+                | (slots::bool_to_value(self.cruise_control_resume_switch) << 4)
+                | (slots::bool_to_value(self.cruise_control_accelerate_switch) << 6),
+            slots::velocity_1kmh::enc(self.cruise_control_set_speed),
+            pto_bits | (cc_state_bits << 5),
+            slots::bool_to_value(self.engine_idle_increment_switch)
+                | (slots::bool_to_value(self.engine_idle_decrement_switch) << 2)
+                | (slots::bool_to_value(self.engine_test_mode_switch) << 4)
+                | (slots::bool_to_value(self.engine_shutdown_override_switch) << 6),
+        ]
+    }
+}
+
+impl core::fmt::Display for CruiseControlVehicleSpeedMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Vehicle speed: {:?} km/h; Cruise set speed: {:?} km/h; Cruise active: {:?}; State: {:?}; Brake: {:?}; Clutch: {:?}; Parking brake: {:?}",
+            self.wheel_based_vehicle_speed,
+            self.cruise_control_set_speed,
+            self.cruise_control_active,
+            self.cruise_control_state,
+            self.brake_switch,
+            self.clutch_switch,
+            self.parking_brake_switch
+        )
+    }
+}
+
+//
+// Dash Display 1 (DD1, PGN 65276)
+//
+
+/// Dash Display 1 (DD1, PGN 65276).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DashDisplayMessage {
+    /// SPN 80: Washer Fluid Level (`%`).
+    pub washer_fluid_level: Option<u8>,
+    /// SPN 96: Fuel Level 1 (`%`).
+    pub fuel_level_1: Option<u8>,
+    /// SPN 95: Engine Fuel Filter Differential Pressure (`kPa`).
+    pub fuel_filter_differential_pressure: Option<u16>,
+    /// SPN 99: Engine Oil Filter Differential Pressure (`kPa`).
+    pub oil_filter_differential_pressure: Option<u8>,
+    /// SPN 169: Cargo Ambient Temperature (`°C`).
+    pub cargo_ambient_temperature: Option<i16>,
+    /// SPN 38: Fuel Level 2 (`%`).
+    pub fuel_level_2: Option<u8>,
+}
+
+impl DashDisplayMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 7 {
+            return Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 7 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        assert!(
+            pdu.len() >= 7,
+            "DashDisplayMessage::from_pdu requires at least 7 bytes, got {}",
+            pdu.len()
+        );
+        Self {
+            washer_fluid_level: slots::position_level::dec(pdu[0]),
+            fuel_level_1: slots::position_level::dec(pdu[1]),
+            fuel_filter_differential_pressure: slots::pressure3::dec(pdu[2]),
+            oil_filter_differential_pressure: slots::pressure6::dec(pdu[3]),
+            cargo_ambient_temperature: slots::temperature::dec([pdu[4], pdu[5]]),
+            fuel_level_2: slots::position_level::dec(pdu[6]),
+        }
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let cargo_temp = slots::temperature::enc(self.cargo_ambient_temperature);
+        [
+            slots::position_level::enc(self.washer_fluid_level),
+            slots::position_level::enc(self.fuel_level_1),
+            slots::pressure3::enc(self.fuel_filter_differential_pressure),
+            slots::pressure6::enc(self.oil_filter_differential_pressure),
+            cargo_temp[0],
+            cargo_temp[1],
+            slots::position_level::enc(self.fuel_level_2),
+            PDU_NOT_AVAILABLE,
+        ]
+    }
+}
+
+impl core::fmt::Display for DashDisplayMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Fuel level 1: {:?}%; Fuel level 2: {:?}%; Washer fluid: {:?}%; Fuel filter diff pressure: {:?} kPa; Oil filter diff pressure: {:?} kPa; Cargo temp: {:?} °C",
+            self.fuel_level_1,
+            self.fuel_level_2,
+            self.washer_fluid_level,
+            self.fuel_filter_differential_pressure,
+            self.oil_filter_differential_pressure,
+            self.cargo_ambient_temperature
+        )
+    }
+}
+
+//
+// Engine Hours, Revolutions (HOURS, PGN 65253)
+//
+
+/// Engine Hours, Revolutions (HOURS, PGN 65253).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct EngineHoursRevolutionsMessage {
+    /// SPN 247: Engine Total Hours of Operation (`hr`).
+    pub total_engine_hours: Option<u32>,
+    /// SPN 249: Engine Total Revolutions (`r`).
+    pub total_engine_revolutions: Option<u64>,
+}
+
+impl EngineHoursRevolutionsMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        assert!(
+            pdu.len() >= 8,
+            "EngineHoursRevolutionsMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
+        Self {
+            total_engine_hours: slots::time::dec([pdu[0], pdu[1], pdu[2], pdu[3]]),
+            total_engine_revolutions: slots::revolutions::dec([pdu[4], pdu[5], pdu[6], pdu[7]]),
+        }
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let hours = slots::time::enc(self.total_engine_hours);
+        let revs = slots::revolutions::enc(self.total_engine_revolutions);
+        [
+            hours[0], hours[1], hours[2], hours[3], revs[0], revs[1], revs[2], revs[3],
+        ]
+    }
+}
+
+impl core::fmt::Display for EngineHoursRevolutionsMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Engine total hours: {:?} h; Engine total revolutions: {:?}",
+            self.total_engine_hours, self.total_engine_revolutions
+        )
+    }
+}
+
+//
+// Electronic Transmission Controller 1 (ETC1, PGN 61442)
+//
+
+/// Electronic Transmission Controller 1 (ETC1, PGN 61442).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ElectronicTransmissionController1Message {
+    /// SPN 560: Transmission Driveline Engaged.
+    pub driveline_engaged: Option<bool>,
+    /// SPN 573: Transmission Torque Converter Lockup Engaged.
+    pub torque_converter_lockup_engaged: Option<bool>,
+    /// SPN 574: Transmission Shift In Process.
+    pub shift_in_process: Option<bool>,
+    /// SPN 4816: Transmission Torque Converter Lockup Transition in Process.
+    pub torque_converter_lockup_transition_in_process: Option<bool>,
+    /// SPN 191: Transmission Output Shaft Speed (`rpm`).
+    pub output_shaft_speed: Option<u16>,
+    /// SPN 522: Percent Clutch Slip (`%`).
+    pub percent_clutch_slip: Option<u8>,
+    /// SPN 606: Engine Momentary Overspeed Enable.
+    pub momentary_engine_overspeed_enable: Option<bool>,
+    /// SPN 607: Progressive Shift Disable.
+    pub progressive_shift_disable: Option<bool>,
+    /// SPN 161: Transmission Input Shaft Speed (`rpm`).
+    pub input_shaft_speed: Option<u16>,
+    /// SPN 1482: Source Address of Controlling Device for Transmission Control.
+    pub source_address: Option<u8>,
+}
+
+impl ElectronicTransmissionController1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        assert!(
+            pdu.len() >= 8,
+            "ElectronicTransmissionController1Message::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
+        Self {
+            driveline_engaged: slots::bool_from_value(pdu[0]),
+            torque_converter_lockup_engaged: slots::bool_from_value(pdu[0] >> 2),
+            shift_in_process: slots::bool_from_value(pdu[0] >> 4),
+            torque_converter_lockup_transition_in_process: slots::bool_from_value(pdu[0] >> 6),
+            output_shaft_speed: slots::rotational_velocity::dec([pdu[1], pdu[2]]),
+            percent_clutch_slip: slots::position_level::dec(pdu[3]),
+            momentary_engine_overspeed_enable: slots::bool_from_value(pdu[4]),
+            progressive_shift_disable: slots::bool_from_value(pdu[4] >> 2),
+            input_shaft_speed: slots::rotational_velocity::dec([pdu[5], pdu[6]]),
+            source_address: slots::source_address::dec(pdu[7]),
+        }
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let out_speed = slots::rotational_velocity::enc(self.output_shaft_speed);
+        let in_speed = slots::rotational_velocity::enc(self.input_shaft_speed);
+        [
+            slots::bool_to_value(self.driveline_engaged)
+                | (slots::bool_to_value(self.torque_converter_lockup_engaged) << 2)
+                | (slots::bool_to_value(self.shift_in_process) << 4)
+                | (slots::bool_to_value(self.torque_converter_lockup_transition_in_process) << 6),
+            out_speed[0],
+            out_speed[1],
+            slots::position_level::enc(self.percent_clutch_slip),
+            slots::bool_to_value(self.momentary_engine_overspeed_enable)
+                | (slots::bool_to_value(self.progressive_shift_disable) << 2)
+                | 0xF0,
+            in_speed[0],
+            in_speed[1],
+            slots::source_address::enc(self.source_address),
+        ]
+    }
+}
+
+impl core::fmt::Display for ElectronicTransmissionController1Message {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Driveline engaged: {:?}; TC lockup: {:?}; Shift in process: {:?}; Output shaft: {:?} rpm; Input shaft: {:?} rpm; Clutch slip: {:?}%; Source address: {:?}",
+            self.driveline_engaged,
+            self.torque_converter_lockup_engaged,
+            self.shift_in_process,
+            self.output_shaft_speed,
+            self.input_shaft_speed,
+            self.percent_clutch_slip,
+            self.source_address
+        )
+    }
+}
+
+//
+// Electronic Transmission Controller 2 (ETC2, PGN 61445)
+//
+
+/// Electronic Transmission Controller 2 (ETC2, PGN 61445).
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ElectronicTransmissionController2Message {
+    /// SPN 524: Transmission Selected Gear (`-125..=125`; negative = reverse, `0` = neutral).
+    pub selected_gear: Option<i8>,
+    /// SPN 526: Transmission Actual Gear Ratio (`0.0..=64.255`).
+    pub actual_gear_ratio: Option<f32>,
+    /// SPN 523: Transmission Current Gear (`-125..=125`; negative = reverse, `0` = neutral).
+    pub current_gear: Option<i8>,
+    /// SPN 162: Transmission Requested Range (2 ASCII bytes, or `[0xFF, 0xFF]` if N/A).
+    pub requested_range: [u8; 2],
+    /// SPN 163: Transmission Current Range (2 ASCII bytes, or `[0xFF, 0xFF]` if N/A).
+    pub current_range: [u8; 2],
+}
+
+impl ElectronicTransmissionController2Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        if pdu.len() < 8 {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        }
+        Ok(Self::from_pdu(pdu))
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        assert!(
+            pdu.len() >= 8,
+            "ElectronicTransmissionController2Message::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
+        Self {
+            selected_gear: slots::position_level2::dec(pdu[0]),
+            actual_gear_ratio: slots::gear_ratio::dec([pdu[1], pdu[2]]),
+            current_gear: slots::position_level2::dec(pdu[3]),
+            requested_range: [pdu[4], pdu[5]],
+            current_range: [pdu[6], pdu[7]],
+        }
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let ratio = slots::gear_ratio::enc(self.actual_gear_ratio);
+        [
+            slots::position_level2::enc(self.selected_gear),
+            ratio[0],
+            ratio[1],
+            slots::position_level2::enc(self.current_gear),
+            self.requested_range[0],
+            self.requested_range[1],
+            self.current_range[0],
+            self.current_range[1],
+        ]
+    }
+}
+
+impl core::fmt::Display for ElectronicTransmissionController2Message {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Selected gear: {:?}; Current gear: {:?}; Actual gear ratio: {:?}; Requested range: {:02X?}; Current range: {:02X?}",
+            self.selected_gear,
+            self.current_gear,
+            self.actual_gear_ratio,
+            self.requested_range,
+            self.current_range
+        )
+    }
+}
+
+//
+// Zero-alloc ASCII Identification PGNs (VI, CI, SOFT)
+//
+
+fn strip_trailing_padding(mut bytes: &[u8]) -> &[u8] {
+    while let Some(&last) = bytes.last() {
+        if last == PDU_NOT_AVAILABLE {
+            bytes = &bytes[..bytes.len() - 1];
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+/// Vehicle Identification (VI, PGN 65260) — zero-allocation `*`-delimited ASCII VIN decoder.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VehicleIdentificationMessage<'a> {
+    /// SPN 237: Vehicle Identification Number (up to 200 ASCII characters, terminated by `*`).
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub vin: &'a str,
+}
+
+impl<'a> VehicleIdentificationMessage<'a> {
+    /// Parse a Vehicle Identification (PGN 65260) PDU without heap allocation.
+    ///
+    /// Stops at the first `*` (`FIELD_DELIMITER`) or strips trailing `0xFF` padding bytes.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if the VIN bytes are not valid UTF-8.
+    pub fn try_from_pdu(pdu: &'a [u8]) -> Result<Self, DecodeError> {
+        let raw = pdu
+            .split(|&b| b == crate::FIELD_DELIMITER)
+            .next()
+            .unwrap_or(&[]);
+        let trimmed = strip_trailing_padding(raw);
+        let vin = core::str::from_utf8(trimmed).map_err(|_| DecodeError::InvalidData)?;
+        Ok(Self { vin })
+    }
+
+    /// Encode the VIN with its trailing `*` delimiter into `buf`, returning bytes written.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if `vin` contains `*` or overflows `usize`, or
+    /// [`DecodeError::BufferTooSmall`] if `buf.len() < self.vin.len() + 1`.
+    pub fn encode_into(&self, buf: &mut [u8]) -> Result<usize, DecodeError> {
+        if self.vin.as_bytes().contains(&crate::FIELD_DELIMITER) {
+            return Err(DecodeError::InvalidData);
+        }
+        let required = self
+            .vin
+            .len()
+            .checked_add(1)
+            .ok_or(DecodeError::InvalidData)?;
+        if buf.len() < required {
+            return Err(DecodeError::BufferTooSmall {
+                required,
+                available: buf.len(),
+            });
+        }
+        buf[..self.vin.len()].copy_from_slice(self.vin.as_bytes());
+        buf[self.vin.len()] = crate::FIELD_DELIMITER;
+        Ok(required)
+    }
+}
+
+impl core::fmt::Display for VehicleIdentificationMessage<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "VIN: {}", self.vin)
+    }
+}
+
+/// Component Identification (CI, PGN 65259) — zero-allocation `*`-delimited ASCII fields.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ComponentIdentificationMessage<'a> {
+    /// SPN 586: Make (up to 5 characters).
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub make: &'a str,
+    /// SPN 587: Model.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub model: &'a str,
+    /// SPN 588: Serial Number.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub serial_number: &'a str,
+    /// SPN 233: Unit Number (Power Unit).
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub unit_number: &'a str,
+}
+
+impl<'a> ComponentIdentificationMessage<'a> {
+    /// Parse a Component Identification (PGN 65259) PDU (`Make*Model*Serial*Unit*`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if any field is not valid UTF-8.
+    pub fn try_from_pdu(pdu: &'a [u8]) -> Result<Self, DecodeError> {
+        let trimmed = strip_trailing_padding(pdu);
+        let text = core::str::from_utf8(trimmed).map_err(|_| DecodeError::InvalidData)?;
+        let mut parts = text.split('*');
+        Ok(Self {
+            make: parts.next().unwrap_or(""),
+            model: parts.next().unwrap_or(""),
+            serial_number: parts.next().unwrap_or(""),
+            unit_number: parts.next().unwrap_or(""),
+        })
+    }
+
+    /// Encode `Make*Model*Serial*Unit*` into `buf`, returning bytes written.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if any field contains `*` or length overflows `usize`,
+    /// or [`DecodeError::BufferTooSmall`] if `buf` cannot hold all four fields and delimiters.
+    pub fn encode_into(&self, buf: &mut [u8]) -> Result<usize, DecodeError> {
+        let fields = [self.make, self.model, self.serial_number, self.unit_number];
+        let mut required = 0usize;
+        for field in fields {
+            if field.as_bytes().contains(&crate::FIELD_DELIMITER) {
+                return Err(DecodeError::InvalidData);
+            }
+            required = required
+                .checked_add(field.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(DecodeError::InvalidData)?;
+        }
+        if buf.len() < required {
+            return Err(DecodeError::BufferTooSmall {
+                required,
+                available: buf.len(),
+            });
+        }
+        let mut pos = 0;
+        for field in fields {
+            let bytes = field.as_bytes();
+            buf[pos..pos + bytes.len()].copy_from_slice(bytes);
+            pos += bytes.len();
+            buf[pos] = crate::FIELD_DELIMITER;
+            pos += 1;
+        }
+        Ok(pos)
+    }
+}
+
+impl core::fmt::Display for ComponentIdentificationMessage<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Make: {}; Model: {}; Serial: {}; Unit: {}",
+            self.make, self.model, self.serial_number, self.unit_number
+        )
+    }
+}
+
+/// Software Identification (SOFT, PGN 65242) — zero-allocation `*`-delimited ASCII fields.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SoftwareIdentificationMessage<'a> {
+    /// SPN 965: Number of software identification fields.
+    pub number_of_fields: u8,
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    raw_fields: &'a str,
+}
+
+impl<'a> SoftwareIdentificationMessage<'a> {
+    /// Parse a Software Identification (PGN 65242) PDU without heap allocation.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` is empty, or [`DecodeError::InvalidData`]
+    /// if the field payload is not valid UTF-8.
+    pub fn try_from_pdu(pdu: &'a [u8]) -> Result<Self, DecodeError> {
+        let &[number_of_fields, ref rest @ ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: 0,
+            });
+        };
+        let trimmed = strip_trailing_padding(rest);
+        let raw_fields = core::str::from_utf8(trimmed).map_err(|_| DecodeError::InvalidData)?;
+        Ok(Self {
+            number_of_fields,
+            raw_fields,
+        })
+    }
+
+    /// Iterate over the `*`-delimited software identification fields (SPN 234).
+    pub fn fields(&self) -> impl Iterator<Item = &'a str> {
+        let count = usize::from(self.number_of_fields);
+        let source = if count == 0 || self.raw_fields.is_empty() {
+            None
+        } else {
+            Some(self.raw_fields)
+        };
+        source.into_iter().flat_map(|s| s.split('*')).take(count)
+    }
+
+    /// Encode a list of software identification fields into `buf`, returning bytes written.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if `fields.len() > 250`, any field contains `*`, or
+    /// length overflows `usize`; or [`DecodeError::BufferTooSmall`] if `buf` is too small.
+    pub fn encode_into(fields: &[&str], buf: &mut [u8]) -> Result<usize, DecodeError> {
+        if fields.len() > 250 {
+            return Err(DecodeError::InvalidData);
+        }
+        let mut required = 1usize;
+        for field in fields {
+            if field.as_bytes().contains(&crate::FIELD_DELIMITER) {
+                return Err(DecodeError::InvalidData);
+            }
+            required = required
+                .checked_add(field.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(DecodeError::InvalidData)?;
+        }
+        if buf.len() < required {
+            return Err(DecodeError::BufferTooSmall {
+                required,
+                available: buf.len(),
+            });
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            buf[0] = fields.len() as u8;
+        }
+        let mut pos = 1;
+        for field in fields {
+            let bytes = field.as_bytes();
+            buf[pos..pos + bytes.len()].copy_from_slice(bytes);
+            pos += bytes.len();
+            buf[pos] = crate::FIELD_DELIMITER;
+            pos += 1;
+        }
+        Ok(pos)
+    }
+}
+
+impl core::fmt::Display for SoftwareIdentificationMessage<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Software ID ({}): ", self.number_of_fields)?;
+        for (idx, field) in self.fields().enumerate() {
+            if idx > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{field}")?;
+        }
+        Ok(())
     }
 }
 
@@ -3516,5 +4730,185 @@ mod tests {
     #[should_panic(expected = "CabIlluminationMessage::from_pdu requires at least 1 byte")]
     fn cab_illumination_empty_pdu_panics() {
         let _ = CabIlluminationMessage::from_pdu(&[]);
+    }
+
+    #[test]
+    fn ccvs_roundtrip_and_short_pdu() {
+        let msg = CruiseControlVehicleSpeedMessage {
+            two_speed_axle_switch: Some(false),
+            parking_brake_switch: Some(true),
+            cruise_control_pause_switch: Some(false),
+            park_brake_release_inhibit_request: None,
+            wheel_based_vehicle_speed: Some(85),
+            cruise_control_active: Some(true),
+            cruise_control_enable_switch: Some(true),
+            brake_switch: Some(false),
+            clutch_switch: Some(false),
+            cruise_control_set_switch: Some(false),
+            cruise_control_coast_switch: Some(false),
+            cruise_control_resume_switch: Some(true),
+            cruise_control_accelerate_switch: Some(false),
+            cruise_control_set_speed: Some(90),
+            pto_governor_state: Some(5),
+            cruise_control_state: Some(CruiseControlState::Hold),
+            engine_idle_increment_switch: Some(false),
+            engine_idle_decrement_switch: Some(false),
+            engine_test_mode_switch: None,
+            engine_shutdown_override_switch: Some(false),
+        };
+        let pdu = msg.to_pdu();
+        let decoded = CruiseControlVehicleSpeedMessage::try_from_pdu(&pdu).expect("valid CCVS PDU");
+        assert_eq!(decoded, msg);
+
+        assert_eq!(
+            CruiseControlVehicleSpeedMessage::try_from_pdu(&[0xFF; 7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
+            })
+        );
+    }
+
+    #[test]
+    fn dash_display_roundtrip_and_short_pdu() {
+        let msg = DashDisplayMessage {
+            washer_fluid_level: Some(80),
+            fuel_level_1: Some(64),
+            fuel_filter_differential_pressure: Some(120),
+            oil_filter_differential_pressure: Some(45),
+            cargo_ambient_temperature: Some(18),
+            fuel_level_2: Some(32),
+        };
+        let pdu = msg.to_pdu();
+        assert_eq!(pdu[7], PDU_NOT_AVAILABLE);
+        let decoded = DashDisplayMessage::try_from_pdu(&pdu).expect("valid DD PDU");
+        assert_eq!(decoded, msg);
+
+        assert_eq!(
+            DashDisplayMessage::try_from_pdu(&[0xFF; 6]),
+            Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: 6,
+            })
+        );
+    }
+
+    #[test]
+    fn engine_hours_revolutions_roundtrip() {
+        let msg = EngineHoursRevolutionsMessage {
+            total_engine_hours: Some(14_250),
+            total_engine_revolutions: Some(1_250_000_000),
+        };
+        let pdu = msg.to_pdu();
+        let decoded = EngineHoursRevolutionsMessage::try_from_pdu(&pdu).expect("valid HOURS PDU");
+        assert_eq!(decoded, msg);
+
+        assert_eq!(
+            EngineHoursRevolutionsMessage::try_from_pdu(&[0xFF; 4]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn etc1_and_etc2_roundtrip() {
+        let etc1 = ElectronicTransmissionController1Message {
+            driveline_engaged: Some(true),
+            torque_converter_lockup_engaged: Some(true),
+            shift_in_process: Some(false),
+            torque_converter_lockup_transition_in_process: None,
+            output_shaft_speed: Some(1850),
+            percent_clutch_slip: Some(2),
+            momentary_engine_overspeed_enable: Some(false),
+            progressive_shift_disable: Some(false),
+            input_shaft_speed: Some(1900),
+            source_address: Some(0x03),
+        };
+        let pdu1 = etc1.to_pdu();
+        assert_eq!(pdu1[4] & 0xF0, 0xF0);
+        assert_eq!(
+            ElectronicTransmissionController1Message::try_from_pdu(&pdu1).expect("valid ETC1"),
+            etc1
+        );
+
+        let etc2 = ElectronicTransmissionController2Message {
+            selected_gear: Some(8),
+            actual_gear_ratio: Some(1.375),
+            current_gear: Some(8),
+            requested_range: *b"D ",
+            current_range: *b"8 ",
+        };
+        let pdu2 = etc2.to_pdu();
+        let dec2 =
+            ElectronicTransmissionController2Message::try_from_pdu(&pdu2).expect("valid ETC2");
+        assert_eq!(dec2.selected_gear, Some(8));
+        assert_eq!(dec2.current_gear, Some(8));
+        assert!((dec2.actual_gear_ratio.expect("ratio") - 1.375).abs() < 0.0015);
+        assert_eq!(dec2.requested_range, *b"D ");
+        assert_eq!(dec2.current_range, *b"8 ");
+    }
+
+    #[test]
+    fn ascii_identification_pgns_roundtrip_and_errors() {
+        // Vehicle Identification (VI, PGN 65260)
+        let vi = VehicleIdentificationMessage {
+            vin: "1M8GDM9AXKP042788",
+        };
+        let mut buf = [PDU_NOT_AVAILABLE; 64];
+        let vi_len = vi.encode_into(&mut buf).expect("encode VI");
+        assert_eq!(vi_len, 18);
+        assert_eq!(buf[17], b'*');
+        // Decode full padded buffer (stops at '*' before trailing 0xFF padding)
+        let vi_dec = VehicleIdentificationMessage::try_from_pdu(&buf).expect("decode VI");
+        assert_eq!(vi_dec, vi);
+        // Invalid UTF-8 rejected
+        assert_eq!(
+            VehicleIdentificationMessage::try_from_pdu(&[0xC3, 0x28, b'*']),
+            Err(DecodeError::InvalidData)
+        );
+        assert_eq!(
+            vi.encode_into(&mut [0u8; 5]),
+            Err(DecodeError::BufferTooSmall {
+                required: 18,
+                available: 5,
+            })
+        );
+
+        // Component Identification (CI, PGN 65259)
+        let ci = ComponentIdentificationMessage {
+            make: "CMMNS",
+            model: "ISX15",
+            serial_number: "79123456",
+            unit_number: "TRUCK-42",
+        };
+        buf.fill(PDU_NOT_AVAILABLE);
+        let ci_len = ci.encode_into(&mut buf).expect("encode CI");
+        let ci_dec =
+            ComponentIdentificationMessage::try_from_pdu(&buf[..ci_len + 3]).expect("decode CI");
+        assert_eq!(ci_dec, ci);
+
+        // Software Identification (SOFT, PGN 65242)
+        let soft_fields = ["SW1.2.3", "CAL4.5", "BOOT0.9"];
+        buf.fill(PDU_NOT_AVAILABLE);
+        let soft_len = SoftwareIdentificationMessage::encode_into(&soft_fields, &mut buf)
+            .expect("encode SOFT");
+        let soft_dec =
+            SoftwareIdentificationMessage::try_from_pdu(&buf[..soft_len + 2]).expect("decode SOFT");
+        assert_eq!(soft_dec.number_of_fields, 3);
+        let mut iter = soft_dec.fields();
+        assert_eq!(iter.next(), Some("SW1.2.3"));
+        assert_eq!(iter.next(), Some("CAL4.5"));
+        assert_eq!(iter.next(), Some("BOOT0.9"));
+        assert_eq!(iter.next(), None);
+
+        assert_eq!(
+            SoftwareIdentificationMessage::try_from_pdu(&[]),
+            Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: 0,
+            })
+        );
     }
 }

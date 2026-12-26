@@ -1,5 +1,5 @@
 use crate::{
-    Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN,
+    DecodeError, Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN,
     spn::{AcknowledgmentMessage, AcknowledgmentType},
     transport::BroadcastTransport,
 };
@@ -16,18 +16,44 @@ pub fn request(da: u8, sa: u8, pgn: PGN) -> Frame {
         .build()
 }
 
+/// Extract requested PGN from a Request (PGN 59904) PDU without panicking.
+///
+/// # Errors
+/// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 3 bytes.
+pub fn try_request_from_pdu(pdu: &[u8]) -> Result<PGN, DecodeError> {
+    let &[b0, b1, b2, ..] = pdu else {
+        return Err(DecodeError::InvalidLength {
+            expected: 3,
+            actual: pdu.len(),
+        });
+    };
+    Ok(PGN::from_le_bytes([b0, b1, b2]))
+}
+
 /// Extract PGN from PDU.
 ///
 /// # Panics
 /// Panics if `pdu` has fewer than 3 bytes.
 #[must_use]
 pub fn request_from_pdu(pdu: &[u8]) -> PGN {
-    assert!(
-        pdu.len() >= 3,
-        "request_from_pdu requires at least 3 bytes, got {}",
-        pdu.len()
-    );
-    PGN::from_le_bytes([pdu[0], pdu[1], pdu[2]])
+    try_request_from_pdu(pdu).unwrap_or_else(|_| {
+        panic!(
+            "request_from_pdu requires at least 3 bytes, got {}",
+            pdu.len()
+        )
+    })
+}
+
+/// Create DM3 (PGN 65228) request to clear/reset previously active DTCs.
+#[must_use]
+pub fn clear_previously_active_dtcs(da: u8, sa: u8) -> Frame {
+    request(da, sa, PGN::DiagnosticMessage3)
+}
+
+/// Create DM11 (PGN 65235) request to clear/reset active DTCs.
+#[must_use]
+pub fn clear_active_dtcs(da: u8, sa: u8) -> Frame {
+    request(da, sa, PGN::DiagnosticMessage11)
 }
 
 /// Create address claimed frame.
@@ -41,6 +67,12 @@ pub fn address_claimed(sa: u8, name: &Name) -> Frame {
     FrameBuilder::new(id)
         .copy_from_slice(&name.to_bytes()[..])
         .build()
+}
+
+/// Create a Cannot Claim Address frame (SAE J1939-81: Address Claimed with `SA = 0xFE` Null Address).
+#[must_use]
+pub fn cannot_claim_address(name: &Name) -> Frame {
+    address_claimed(crate::PDU_ERROR, name)
 }
 
 /// Create acknowledgment frame (PGN 59392).
@@ -183,5 +215,31 @@ mod tests {
     #[should_panic(expected = "request_from_pdu requires at least 3 bytes")]
     fn request_from_pdu_short_panics() {
         let _ = request_from_pdu(&[0x00, 0xEE]);
+    }
+
+    #[test]
+    fn try_request_and_dm3_dm11_helpers() {
+        assert_eq!(
+            try_request_from_pdu(&[0x00, 0xEE]),
+            Err(DecodeError::InvalidLength {
+                expected: 3,
+                actual: 2,
+            })
+        );
+        assert_eq!(
+            try_request_from_pdu(&[0x00, 0xEE, 0x00]),
+            Ok(PGN::AddressClaimed)
+        );
+
+        let dm3 = clear_previously_active_dtcs(0x00, 0xF9);
+        assert_eq!(dm3.id().pgn(), PGN::Request);
+        assert_eq!(try_request_from_pdu(dm3.pdu()), Ok(PGN::DiagnosticMessage3));
+
+        let dm11 = clear_active_dtcs(0xFF, 0xF9);
+        assert_eq!(dm11.id().pgn(), PGN::Request);
+        assert_eq!(
+            try_request_from_pdu(dm11.pdu()),
+            Ok(PGN::DiagnosticMessage11)
+        );
     }
 }

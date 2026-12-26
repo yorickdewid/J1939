@@ -1,6 +1,7 @@
-use crate::PDU_MAX_LENGTH;
+use crate::{DecodeError, PDU_MAX_LENGTH};
 
-#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Name {
     /// Identity number.
     pub identity_number: u32,
@@ -25,7 +26,7 @@ pub struct Name {
 impl Name {
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
-    pub fn to_bytes(self) -> [u8; PDU_MAX_LENGTH] {
+    pub const fn to_bytes(self) -> [u8; PDU_MAX_LENGTH] {
         let mut bytes = [0; PDU_MAX_LENGTH];
 
         // Mask fields to enforce bit width invariants per J1939 NAME field spec
@@ -36,6 +37,7 @@ impl Name {
         let vehicle_system = self.vehicle_system & 0x7f; // 7 bits
         let vehicle_system_instance = self.vehicle_system_instance & 0xf; // 4 bits
         let industry_group = self.industry_group & 0x7; // 3 bits
+        let arbitrary: u8 = if self.arbitrary_address { 1 } else { 0 };
 
         bytes[0] = identity_number as u8;
         bytes[1] = (identity_number >> 8) as u8;
@@ -44,18 +46,17 @@ impl Name {
         bytes[4] = (function_instance << 3) | ecu_instance;
         bytes[5] = self.function;
         bytes[6] = vehicle_system << 1;
-        bytes[7] = vehicle_system_instance
-            | (industry_group << 4)
-            | (u8::from(self.arbitrary_address) << 7);
+        bytes[7] = vehicle_system_instance | (industry_group << 4) | (arbitrary << 7);
 
         bytes
     }
 
     #[must_use]
-    pub fn from_bytes(bytes: [u8; PDU_MAX_LENGTH]) -> Self {
+    #[allow(clippy::cast_lossless)]
+    pub const fn from_bytes(bytes: [u8; PDU_MAX_LENGTH]) -> Self {
         let identity_number =
-            u32::from(bytes[0]) | (u32::from(bytes[1]) << 8) | (u32::from(bytes[2] & 0x1f) << 16);
-        let manufacturer_code = u16::from(bytes[2] >> 5) | (u16::from(bytes[3]) << 3);
+            (bytes[0] as u32) | ((bytes[1] as u32) << 8) | (((bytes[2] & 0x1f) as u32) << 16);
+        let manufacturer_code = ((bytes[2] >> 5) as u16) | ((bytes[3] as u16) << 3);
         let function_instance = bytes[4] >> 3;
         let ecu_instance = bytes[4] & 0x7;
         let function = bytes[5];
@@ -75,6 +76,48 @@ impl Name {
             industry_group,
             arbitrary_address: arbitrary_address != 0,
         }
+    }
+
+    /// Decode a `Name` from a PDU byte slice without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `bytes` has fewer than 8 bytes.
+    pub const fn try_from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = bytes else {
+            return Err(DecodeError::InvalidLength {
+                expected: PDU_MAX_LENGTH,
+                actual: bytes.len(),
+            });
+        };
+        Ok(Self::from_bytes([b0, b1, b2, b3, b4, b5, b6, b7]))
+    }
+
+    /// Convert the 64-bit NAME into a little-endian unsigned integer per SAE J1939-81.
+    ///
+    /// During address-claim contention, the ECU with the lower 64-bit NAME value wins.
+    #[must_use]
+    pub const fn to_u64(self) -> u64 {
+        u64::from_le_bytes(self.to_bytes())
+    }
+
+    /// Construct a `Name` from its 64-bit little-endian integer representation.
+    #[must_use]
+    pub const fn from_u64(value: u64) -> Self {
+        Self::from_bytes(value.to_le_bytes())
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    /// Orders NAMEs by their 64-bit unsigned value per SAE J1939-81 address arbitration
+    /// (lower numeric NAME has higher priority).
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.to_u64().cmp(&other.to_u64())
     }
 }
 
@@ -336,5 +379,35 @@ mod tests {
         assert!(!decoded.arbitrary_address);
         // Byte 6 LSB reserved bit must be 0
         assert_eq!(bytes[6] & 0x01, 0);
+    }
+
+    #[test]
+    fn test_name_try_from_bytes_and_u64_ordering() {
+        let low = NameBuilder::default()
+            .identity_number(1)
+            .manufacturer_code(10)
+            .industry_group(0)
+            .arbitrary_address(false)
+            .build();
+        let high = NameBuilder::default()
+            .identity_number(1)
+            .manufacturer_code(10)
+            .industry_group(0)
+            .arbitrary_address(true)
+            .build();
+
+        assert!(low < high);
+        assert_eq!(Name::from_u64(low.to_u64()), low);
+        assert_eq!(Name::from_u64(high.to_u64()), high);
+
+        let bytes = low.to_bytes();
+        assert_eq!(Name::try_from_bytes(&bytes), Ok(low));
+        assert_eq!(
+            Name::try_from_bytes(&bytes[..7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
+            })
+        );
     }
 }
