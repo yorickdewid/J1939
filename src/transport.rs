@@ -1,9 +1,24 @@
 use crate::{DecodeError, Frame, FrameBuilder, IdBuilder, PDU_NOT_AVAILABLE, PGN};
 
-/// Maximum number of data bytes
+/// Maximum number of data bytes in a single SAE J1939-21 Transport Protocol transfer.
 pub const DATA_MAX_LENGTH: usize = 1785;
-/// Maximum number of data bytes per frame
+/// Maximum number of data bytes per `TP.DT` frame.
 pub const DATA_FRAME_SIZE: usize = 7;
+
+/// SAE J1939-21 §5.10.2.4 response time (`Tr` = 200 ms).
+pub const TIMEOUT_TR_MS: u32 = 200;
+/// SAE J1939-21 §5.10.2.4 hold CTS repetition interval (`Th` = 500 ms).
+pub const TIMEOUT_TH_MS: u32 = 500;
+/// SAE J1939-21 §5.10.2.4 inter-packet `TP.DT` timeout (`T1` = 750 ms).
+pub const TIMEOUT_T1_MS: u32 = 750;
+/// SAE J1939-21 §5.10.2.4 receiver timeout waiting for first `TP.DT` after `CTS` (`T2` = 1250 ms).
+pub const TIMEOUT_T2_MS: u32 = 1250;
+/// SAE J1939-21 §5.10.2.4 sender timeout waiting for `CTS` or `EOM_ACK` (`T3` = 1250 ms).
+pub const TIMEOUT_T3_MS: u32 = 1250;
+/// SAE J1939-21 §5.10.2.4 sender timeout waiting for `CTS` after a `CTS` Hold (`T4` = 1050 ms).
+pub const TIMEOUT_T4_MS: u32 = 1050;
+/// Default maximum number of repeated CTS retransmit requests before aborting with `MaxRetransmit`.
+pub const DEFAULT_MAX_RETRANSMITS: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -130,38 +145,38 @@ impl ConnectionManagementMessage {
     /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes, or
     /// [`DecodeError::InvalidData`] if the control byte is unknown.
     pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
-        if pdu.len() < 8 {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = pdu else {
             return Err(DecodeError::InvalidLength {
                 expected: 8,
                 actual: pdu.len(),
             });
-        }
-        let pgn = PGN::from_le_bytes([pdu[5], pdu[6], pdu[7]]);
-        let cm = ConnectionManagement::try_from(pdu[0]).map_err(|_| DecodeError::InvalidData)?;
+        };
+        let pgn = PGN::from_le_bytes([b5, b6, b7]);
+        let cm = ConnectionManagement::try_from(b0).map_err(|_| DecodeError::InvalidData)?;
         Ok(match cm {
             ConnectionManagement::RequestToSend => Self::RequestToSend {
-                message_size: u16::from_le_bytes([pdu[1], pdu[2]]),
-                total_packets: pdu[3],
-                max_packets_per_cts: pdu[4],
+                message_size: u16::from_le_bytes([b1, b2]),
+                total_packets: b3,
+                max_packets_per_cts: b4,
                 pgn,
             },
             ConnectionManagement::ClearToSend => Self::ClearToSend {
-                packets_to_send: pdu[1],
-                next_packet_number: pdu[2],
+                packets_to_send: b1,
+                next_packet_number: b2,
                 pgn,
             },
             ConnectionManagement::EndOfMessageAcknowledgment => Self::EndOfMessageAcknowledgment {
-                message_size: u16::from_le_bytes([pdu[1], pdu[2]]),
-                total_packets: pdu[3],
+                message_size: u16::from_le_bytes([b1, b2]),
+                total_packets: b3,
                 pgn,
             },
             ConnectionManagement::BroadcastAnnounceMessage => Self::BroadcastAnnounceMessage {
-                message_size: u16::from_le_bytes([pdu[1], pdu[2]]),
-                total_packets: pdu[3],
+                message_size: u16::from_le_bytes([b1, b2]),
+                total_packets: b3,
                 pgn,
             },
             ConnectionManagement::Abort => Self::Abort {
-                reason: AbortReason::from(pdu[1]),
+                reason: AbortReason::from(b1),
                 pgn,
             },
         })
@@ -309,35 +324,84 @@ pub enum BroadcastTransportState {
     DataTransfer(u8),
 }
 
-pub struct BroadcastTransport {
+/// Broadcast Announce Message (BAM) multi-frame transport session (`TP.CM_BAM` + `TP.DT`).
+///
+/// The buffer capacity defaults to [`DATA_MAX_LENGTH`] (1785 bytes) for full SAE J1939-21
+/// compliance, or can be sized smaller via [`BroadcastTransport::new_with_capacity`] on
+/// SRAM-constrained MCUs (e.g., `BroadcastTransport::<64>`).
+pub struct BroadcastTransport<const N: usize = DATA_MAX_LENGTH> {
     sa: u8,
     pgn: PGN,
-    data: [u8; DATA_MAX_LENGTH],
+    data: [u8; N],
     data_length: usize,
     tail: usize,
     expected_packets: u8,
     received_packets: [u8; 32],
     state: BroadcastTransportState,
+    receiving: bool,
+    rx_elapsed_ms: u32,
+    timed_out: bool,
 }
 
-impl BroadcastTransport {
+impl BroadcastTransport<DATA_MAX_LENGTH> {
+    /// Create a new BAM session with the full 1785-byte SAE J1939-21 buffer.
     #[must_use]
     pub fn new(sa: u8, pgn: PGN) -> Self {
+        Self::new_with_capacity(sa, pgn)
+    }
+}
+
+impl<const N: usize> BroadcastTransport<N> {
+    const EFFECTIVE_CAP: usize = if N > DATA_MAX_LENGTH {
+        DATA_MAX_LENGTH
+    } else {
+        N
+    };
+
+    /// Create a new BAM session with custom buffer capacity `N` (capped at [`DATA_MAX_LENGTH`]).
+    #[must_use]
+    pub fn new_with_capacity(sa: u8, pgn: PGN) -> Self {
         Self {
             sa,
             pgn,
-            data: [PDU_NOT_AVAILABLE; DATA_MAX_LENGTH],
+            data: [PDU_NOT_AVAILABLE; N],
             data_length: 0,
             tail: 0,
             expected_packets: 0,
             received_packets: [0; 32],
             state: BroadcastTransportState::ConnectionManagement,
+            receiving: false,
+            rx_elapsed_ms: 0,
+            timed_out: false,
         }
     }
 
+    /// Populate this BAM session with payload bytes, clamping to the buffer capacity.
     #[must_use]
     pub fn with_data(mut self, data: &[u8]) -> Self {
-        let len = data.len().min(DATA_MAX_LENGTH);
+        let len = data.len().min(Self::EFFECTIVE_CAP);
+        self.set_tx_data(&data[..len]);
+        self
+    }
+
+    /// Populate this BAM session with payload bytes, rejecting oversized slices instead of
+    /// silently truncating them.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::BufferTooSmall`] if `data.len()` exceeds this transport's capacity.
+    pub fn try_with_data(mut self, data: &[u8]) -> Result<Self, DecodeError> {
+        if data.len() > Self::EFFECTIVE_CAP {
+            return Err(DecodeError::BufferTooSmall {
+                required: data.len(),
+                available: Self::EFFECTIVE_CAP,
+            });
+        }
+        self.set_tx_data(data);
+        Ok(self)
+    }
+
+    fn set_tx_data(&mut self, data: &[u8]) {
+        let len = data.len().min(Self::EFFECTIVE_CAP);
         self.data.fill(PDU_NOT_AVAILABLE);
         self.data[..len].copy_from_slice(&data[..len]);
         self.data_length = len;
@@ -350,21 +414,75 @@ impl BroadcastTransport {
         for seq in 1..=self.expected_packets {
             self.mark_packet_received(seq);
         }
-        self
+        self.state = BroadcastTransportState::ConnectionManagement;
+        self.receiving = false;
+        self.rx_elapsed_ms = 0;
+        self.timed_out = false;
+    }
+
+    /// Reset this transport session in-place so the static buffer can be reused without reallocation.
+    pub fn reset(&mut self) {
+        self.data.fill(PDU_NOT_AVAILABLE);
+        self.data_length = 0;
+        self.tail = 0;
+        self.expected_packets = 0;
+        self.received_packets.fill(0);
+        self.state = BroadcastTransportState::ConnectionManagement;
+        self.receiving = false;
+        self.rx_elapsed_ms = 0;
+        self.timed_out = false;
+    }
+
+    /// Returns the maximum payload capacity supported by this instance.
+    #[inline]
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        Self::EFFECTIVE_CAP
     }
 
     /// Returns the source address associated with this transport session.
     #[inline]
     #[must_use]
-    pub fn sa(&self) -> u8 {
+    pub const fn sa(&self) -> u8 {
         self.sa
     }
 
     /// Returns the PGN associated with this transport session.
     #[inline]
     #[must_use]
-    pub fn pgn(&self) -> PGN {
+    pub const fn pgn(&self) -> PGN {
         self.pgn
+    }
+
+    /// Returns `true` if a BAM reception is currently in progress (waiting for remaining `TP.DT` frames).
+    #[inline]
+    #[must_use]
+    pub const fn is_in_progress(&self) -> bool {
+        self.receiving
+    }
+
+    /// Returns `true` if the most recent BAM reception timed out via [`Self::tick`].
+    #[inline]
+    #[must_use]
+    pub const fn has_timed_out(&self) -> bool {
+        self.timed_out
+    }
+
+    /// Advance the BAM inter-packet timeout clock by `elapsed_ms` milliseconds.
+    ///
+    /// If a BAM reception is in progress and reaches [`TIMEOUT_T1_MS`] (750 ms) without
+    /// receiving a valid `TP.DT` packet, the partial session is discarded and `true` is returned.
+    pub fn tick(&mut self, elapsed_ms: u32) -> bool {
+        if !self.receiving {
+            return false;
+        }
+        self.rx_elapsed_ms = self.rx_elapsed_ms.saturating_add(elapsed_ms);
+        if self.rx_elapsed_ms >= TIMEOUT_T1_MS {
+            self.reset();
+            self.timed_out = true;
+            return true;
+        }
+        false
     }
 
     /// Returns `true` if all announced BAM packets have been received.
@@ -377,45 +495,48 @@ impl BroadcastTransport {
     }
 
     fn mark_packet_received(&mut self, sequence: u8) {
+        if sequence == 0 {
+            return;
+        }
         let idx = usize::from(sequence - 1);
-        self.received_packets[idx / 8] |= 1 << (idx % 8);
+        if let Some(slot) = self.received_packets.get_mut(idx / 8) {
+            *slot |= 1 << (idx % 8);
+        }
     }
 
     fn is_packet_received(&self, sequence: u8) -> bool {
+        if sequence == 0 {
+            return false;
+        }
         let idx = usize::from(sequence - 1);
-        (self.received_packets[idx / 8] & (1 << (idx % 8))) != 0
+        self.received_packets
+            .get(idx / 8)
+            .is_some_and(|&slot| (slot & (1 << (idx % 8))) != 0)
     }
 
     /// Returns a slice of the transport data.
     #[must_use]
     pub fn data(&self) -> &[u8] {
-        &self.data[..self.tail]
+        &self.data[..self.tail.min(Self::EFFECTIVE_CAP)]
     }
 
     /// Returns the length of the transport data.
     #[inline]
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.tail
     }
 
     /// Returns `true` if the transport data is empty.
     #[inline]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.tail == 0
     }
 
     #[must_use]
-    pub fn packet_count(&self) -> usize {
-        let quotient = self.data_length / DATA_FRAME_SIZE;
-        let remainder = self.data_length % DATA_FRAME_SIZE;
-
-        if remainder > 0 {
-            quotient + 1
-        } else {
-            quotient
-        }
+    pub const fn packet_count(&self) -> usize {
+        self.data_length.div_ceil(DATA_FRAME_SIZE)
     }
 
     pub fn next_frame(&mut self) -> Frame {
@@ -451,7 +572,7 @@ impl BroadcastTransport {
                 frame
             }
             BroadcastTransportState::DataTransfer(packet) => {
-                let start = packet as usize * DATA_FRAME_SIZE;
+                let start = usize::from(packet) * DATA_FRAME_SIZE;
 
                 // Return a padding frame if called beyond the data boundary
                 if start >= self.data_length {
@@ -466,8 +587,8 @@ impl BroadcastTransport {
                     .build();
                 }
 
-                let sequence = packet + 1;
-                let end = (start + DATA_FRAME_SIZE).min(self.data_length);
+                let sequence = packet.saturating_add(1);
+                let end = start.saturating_add(DATA_FRAME_SIZE).min(self.data_length);
 
                 let mut frame_builder = FrameBuilder::new(
                     IdBuilder::from_pgn(PGN::TransportProtocolDataTransfer)
@@ -500,58 +621,78 @@ impl BroadcastTransport {
 
         let pgn = frame.id().pgn();
         if pgn == PGN::TransportProtocolConnectionManagement {
-            let data = frame.as_ref();
-            if data.len() < 8 {
+            let &[b0, b1, b2, b3, _, b5, b6, b7, ..] = frame.as_ref() else {
                 return; // Malformed CM frame
+            };
+            if b0 != ConnectionManagement::BroadcastAnnounceMessage as u8 {
+                return;
             }
-            let data_length = u16::from_le_bytes([data[1], data[2]]) as usize;
+            let data_length = usize::from(u16::from_le_bytes([b1, b2]));
+            let announced_packets = b3;
+            let required_packets = data_length.div_ceil(DATA_FRAME_SIZE);
+            if data_length == 0
+                || data_length > Self::EFFECTIVE_CAP
+                || announced_packets == 0
+                || usize::from(announced_packets) != required_packets
+            {
+                return; // Invalid size or mismatched packet count
+            }
 
-            if data[0] == ConnectionManagement::BroadcastAnnounceMessage as u8 {
-                self.pgn = PGN::from_le_bytes([data[5], data[6], data[7]]);
-                self.data_length = data_length.min(DATA_MAX_LENGTH);
-                self.tail = 0;
-                self.data.fill(PDU_NOT_AVAILABLE);
-                self.received_packets.fill(0);
-                #[allow(clippy::cast_possible_truncation)]
-                let max_packets = self.packet_count() as u8;
-                self.expected_packets = data[3].min(max_packets);
-                self.state = BroadcastTransportState::DataTransfer(0);
-            }
+            self.pgn = PGN::from_le_bytes([b5, b6, b7]);
+            self.data_length = data_length;
+            self.tail = 0;
+            self.data.fill(PDU_NOT_AVAILABLE);
+            self.received_packets.fill(0);
+            self.expected_packets = announced_packets;
+            self.state = BroadcastTransportState::DataTransfer(0);
+            self.receiving = true;
+            self.rx_elapsed_ms = 0;
+            self.timed_out = false;
         } else if pgn == PGN::TransportProtocolDataTransfer {
-            let data = frame.as_ref();
-            if data.len() < 2 {
-                return; // Malformed DT frame
+            if !self.receiving {
+                return; // Stray DT without an active BAM session
             }
-            let sequence = data[0];
+            let &[sequence, ref data_chunk @ ..] = frame.as_ref() else {
+                return; // Malformed DT frame
+            };
+            if data_chunk.is_empty() {
+                return;
+            }
 
-            // Validate sequence number: must be 1..=packet_count
-            if sequence == 0 || usize::from(sequence) > self.packet_count() {
+            // Validate sequence number: must be 1..=expected_packets
+            if sequence == 0 || sequence > self.expected_packets {
                 return; // Invalid sequence
             }
 
-            let data_chunk = &data[1..];
-            let start = (usize::from(sequence) - 1) * DATA_FRAME_SIZE;
-            let end = start + data_chunk.len();
-
-            // Bounds check: ensure we don't write beyond DATA_MAX_LENGTH
-            if end > DATA_MAX_LENGTH {
-                return; // Out of bounds
+            let start = usize::from(sequence - 1) * DATA_FRAME_SIZE;
+            let needed = self.data_length.saturating_sub(start).min(DATA_FRAME_SIZE);
+            if data_chunk.len() < needed {
+                return; // Truncated DT frame
             }
 
-            self.data[start..end].copy_from_slice(data_chunk);
+            let copy_len = data_chunk
+                .len()
+                .min(Self::EFFECTIVE_CAP.saturating_sub(start));
+            let end = start + copy_len;
+
+            self.data[start..end].copy_from_slice(&data_chunk[..copy_len]);
             self.tail = self.tail.max(self.data_length.min(end));
             self.mark_packet_received(sequence);
+            self.rx_elapsed_ms = 0;
+            if self.is_complete() {
+                self.receiving = false;
+            }
         }
     }
 }
 
-impl AsRef<[u8]> for BroadcastTransport {
+impl<const N: usize> AsRef<[u8]> for BroadcastTransport<N> {
     fn as_ref(&self) -> &[u8] {
-        &self.data[..self.tail]
+        self.data()
     }
 }
 
-impl Iterator for BroadcastTransport {
+impl<const N: usize> Iterator for BroadcastTransport<N> {
     type Item = Frame;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -596,23 +737,31 @@ enum PeerRole {
 
 /// Peer-to-peer SAE J1939-21 Transport Protocol (RTS / CTS / DT / `EOM_ACK` / Abort).
 ///
-/// Works in `no_std` environments with a fixed 1785-byte buffer (no heap allocation).
-pub struct PeerTransport {
+/// Works in `no_std` environments with a static buffer (default [`DATA_MAX_LENGTH`] = 1785 bytes,
+/// or custom capacity via [`PeerTransport::try_new_sender`] /
+/// [`PeerTransport::new_receiver_with_capacity`]).
+pub struct PeerTransport<const N: usize = DATA_MAX_LENGTH> {
     role: PeerRole,
     local_sa: u8,
     peer_sa: u8,
     pgn: PGN,
-    data: [u8; DATA_MAX_LENGTH],
+    data: [u8; N],
     data_length: usize,
     total_packets: u8,
     max_packets_per_cts: u8,
+    max_retransmits: u8,
+    retransmit_count: u8,
+    highest_seq_sent: u8,
     next_seq: u8,
     window_remaining: u8,
+    on_hold: bool,
+    awaiting_window_start: bool,
+    elapsed_ms: u32,
     state: PeerTransportState,
 }
 
-impl PeerTransport {
-    /// Create a peer-to-peer sender session for transmitting `data` to `da`.
+impl PeerTransport<DATA_MAX_LENGTH> {
+    /// Create a peer-to-peer sender session for transmitting `data` to `da` with full 1785-byte capacity.
     #[must_use]
     pub fn new_sender(sa: u8, da: u8, pgn: PGN, data: &[u8]) -> Self {
         let len = data.len().min(DATA_MAX_LENGTH);
@@ -629,76 +778,214 @@ impl PeerTransport {
             data_length: len,
             total_packets,
             max_packets_per_cts: PDU_NOT_AVAILABLE,
+            max_retransmits: DEFAULT_MAX_RETRANSMITS,
+            retransmit_count: 0,
+            highest_seq_sent: 0,
             next_seq: 1,
             window_remaining: 0,
+            on_hold: false,
+            awaiting_window_start: false,
+            elapsed_ms: 0,
             state: PeerTransportState::Idle,
         }
     }
 
-    /// Create a peer-to-peer receiver session expecting a transfer from `peer_sa` to `local_sa`.
+    /// Create a peer-to-peer receiver session expecting a transfer from `peer_sa` to `local_sa`
+    /// with full 1785-byte capacity.
     #[must_use]
     pub fn new_receiver(local_sa: u8, peer_sa: u8) -> Self {
+        Self::new_receiver_with_capacity(local_sa, peer_sa)
+    }
+}
+
+impl<const N: usize> PeerTransport<N> {
+    const EFFECTIVE_CAP: usize = if N > DATA_MAX_LENGTH {
+        DATA_MAX_LENGTH
+    } else {
+        N
+    };
+
+    /// Create a peer-to-peer sender session with custom buffer capacity `N`, rejecting empty or
+    /// oversized payloads instead of silently truncating them.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `data` is empty, or
+    /// [`DecodeError::BufferTooSmall`] if `data.len()` exceeds this instance's capacity.
+    pub fn try_new_sender(sa: u8, da: u8, pgn: PGN, data: &[u8]) -> Result<Self, DecodeError> {
+        if data.is_empty() {
+            return Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: 0,
+            });
+        }
+        if data.len() > Self::EFFECTIVE_CAP {
+            return Err(DecodeError::BufferTooSmall {
+                required: data.len(),
+                available: Self::EFFECTIVE_CAP,
+            });
+        }
+        let mut buf = [PDU_NOT_AVAILABLE; N];
+        buf[..data.len()].copy_from_slice(data);
+        #[allow(clippy::cast_possible_truncation)]
+        let total_packets = data.len().div_ceil(DATA_FRAME_SIZE) as u8;
+        Ok(Self {
+            role: PeerRole::Sender,
+            local_sa: sa,
+            peer_sa: da,
+            pgn,
+            data: buf,
+            data_length: data.len(),
+            total_packets,
+            max_packets_per_cts: PDU_NOT_AVAILABLE,
+            max_retransmits: DEFAULT_MAX_RETRANSMITS,
+            retransmit_count: 0,
+            highest_seq_sent: 0,
+            next_seq: 1,
+            window_remaining: 0,
+            on_hold: false,
+            awaiting_window_start: false,
+            elapsed_ms: 0,
+            state: PeerTransportState::Idle,
+        })
+    }
+
+    /// Create a peer-to-peer receiver session with custom buffer capacity `N`
+    /// (capped at [`DATA_MAX_LENGTH`]).
+    #[must_use]
+    pub fn new_receiver_with_capacity(local_sa: u8, peer_sa: u8) -> Self {
         Self {
             role: PeerRole::Receiver,
             local_sa,
             peer_sa,
             pgn: PGN::Other(0),
-            data: [PDU_NOT_AVAILABLE; DATA_MAX_LENGTH],
+            data: [PDU_NOT_AVAILABLE; N],
             data_length: 0,
             total_packets: 0,
             max_packets_per_cts: PDU_NOT_AVAILABLE,
+            max_retransmits: DEFAULT_MAX_RETRANSMITS,
+            retransmit_count: 0,
+            highest_seq_sent: 0,
             next_seq: 1,
             window_remaining: 0,
+            on_hold: false,
+            awaiting_window_start: false,
+            elapsed_ms: 0,
             state: PeerTransportState::Idle,
         }
     }
 
     /// Limit the maximum number of packets requested or allowed per CTS window (`1..=255`).
     #[must_use]
-    pub fn with_max_packets_per_cts(mut self, max_packets: u8) -> Self {
-        self.max_packets_per_cts = max_packets.max(1);
+    pub const fn with_max_packets_per_cts(mut self, max_packets: u8) -> Self {
+        self.max_packets_per_cts = if max_packets == 0 { 1 } else { max_packets };
         self
+    }
+
+    /// Configure the maximum number of CTS retransmit requests tolerated before aborting with
+    /// [`AbortReason::MaxRetransmit`].
+    #[must_use]
+    pub const fn with_max_retransmits(mut self, max_retransmits: u8) -> Self {
+        self.max_retransmits = max_retransmits;
+        self
+    }
+
+    /// Reset this session back to [`PeerTransportState::Idle`] in-place so the static buffer
+    /// can be reused across transfers.
+    pub fn reset(&mut self) {
+        if self.role == PeerRole::Receiver {
+            self.data.fill(PDU_NOT_AVAILABLE);
+            self.data_length = 0;
+            self.total_packets = 0;
+            self.pgn = PGN::Other(0);
+        }
+        self.retransmit_count = 0;
+        self.highest_seq_sent = 0;
+        self.next_seq = 1;
+        self.window_remaining = 0;
+        self.on_hold = false;
+        self.awaiting_window_start = false;
+        self.elapsed_ms = 0;
+        self.state = PeerTransportState::Idle;
+    }
+
+    /// Returns the maximum payload capacity supported by this instance.
+    #[inline]
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        Self::EFFECTIVE_CAP
     }
 
     /// Returns the current session state.
     #[inline]
     #[must_use]
-    pub fn state(&self) -> PeerTransportState {
+    pub const fn state(&self) -> PeerTransportState {
         self.state
     }
 
     /// Returns `true` if the transfer completed successfully.
     #[inline]
     #[must_use]
-    pub fn is_complete(&self) -> bool {
-        self.state == PeerTransportState::Completed
+    pub const fn is_complete(&self) -> bool {
+        matches!(self.state, PeerTransportState::Completed)
     }
 
     /// Returns the PGN transferred in this session.
     #[inline]
     #[must_use]
-    pub fn pgn(&self) -> PGN {
+    pub const fn pgn(&self) -> PGN {
         self.pgn
     }
 
     /// Returns the payload bytes (full payload once [`Self::is_complete`] is `true`).
     #[must_use]
     pub fn data(&self) -> &[u8] {
-        &self.data[..self.data_length]
+        &self.data[..self.data_length.min(Self::EFFECTIVE_CAP)]
     }
 
     /// Returns the message length in bytes.
     #[inline]
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.data_length
     }
 
     /// Returns `true` if the message has zero bytes.
     #[inline]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.data_length == 0
+    }
+
+    /// Advance the SAE J1939-21 protocol timer by `elapsed_ms` milliseconds.
+    ///
+    /// Enforces `T1` (750 ms inter-packet DT), `T2` (1250 ms first DT after CTS),
+    /// `T3` (1250 ms waiting for CTS/`EOM_ACK`), and `T4` (1050 ms waiting for CTS after CTS Hold).
+    /// When a timeout fires, the session transitions to [`PeerTransportState::Aborted`] with
+    /// [`AbortReason::Timeout`] and returns the `TP.Conn_Abort` frame to transmit.
+    pub fn tick(&mut self, elapsed_ms: u32) -> Option<Frame> {
+        let deadline = match (self.role, self.state) {
+            (PeerRole::Sender, PeerTransportState::WaitingForCts) => {
+                if self.on_hold {
+                    TIMEOUT_T4_MS
+                } else {
+                    TIMEOUT_T3_MS
+                }
+            }
+            (PeerRole::Receiver, PeerTransportState::ReceivingData) => {
+                if self.awaiting_window_start {
+                    TIMEOUT_T2_MS
+                } else {
+                    TIMEOUT_T1_MS
+                }
+            }
+            _ => return None,
+        };
+
+        self.elapsed_ms = self.elapsed_ms.saturating_add(elapsed_ms);
+        if self.elapsed_ms >= deadline {
+            return Some(self.abort_frame(AbortReason::Timeout));
+        }
+        None
     }
 
     fn build_cm_frame(&self, cm: ConnectionManagementMessage) -> Frame {
@@ -714,8 +1001,19 @@ impl PeerTransport {
     }
 
     /// Build the initial `TP.CM_RTS` frame (sender role) and transition to `WaitingForCts`.
+    ///
+    /// If the sender has zero bytes to send, transitions to `Aborted(TotalSizeTooLarge)` and
+    /// returns an abort frame instead of emitting an invalid 0-byte RTS.
     pub fn rts_frame(&mut self) -> Frame {
+        if self.data_length == 0 || self.total_packets == 0 {
+            return self.abort_frame(AbortReason::TotalSizeTooLarge);
+        }
         self.state = PeerTransportState::WaitingForCts;
+        self.elapsed_ms = 0;
+        self.on_hold = false;
+        self.retransmit_count = 0;
+        self.highest_seq_sent = 0;
+        self.next_seq = 1;
         #[allow(clippy::cast_possible_truncation)]
         let message_size = self.data_length as u16;
         self.build_cm_frame(ConnectionManagementMessage::RequestToSend {
@@ -729,6 +1027,7 @@ impl PeerTransport {
     /// Abort the session locally and return the `TP.Conn_Abort` frame to send to the peer.
     pub fn abort_frame(&mut self, reason: AbortReason) -> Frame {
         self.state = PeerTransportState::Aborted(reason);
+        self.elapsed_ms = 0;
         self.build_cm_frame(ConnectionManagementMessage::Abort {
             reason,
             pgn: self.pgn,
@@ -743,14 +1042,15 @@ impl PeerTransport {
         if self.role != PeerRole::Sender || self.state != PeerTransportState::SendingData {
             return None;
         }
-        if self.window_remaining == 0 || self.next_seq > self.total_packets {
+        if self.window_remaining == 0 || self.next_seq == 0 || self.next_seq > self.total_packets {
             self.state = PeerTransportState::WaitingForCts;
+            self.elapsed_ms = 0;
             return None;
         }
 
         let seq = self.next_seq;
-        let start = (usize::from(seq) - 1) * DATA_FRAME_SIZE;
-        let end = (start + DATA_FRAME_SIZE).min(self.data_length);
+        let start = usize::from(seq - 1) * DATA_FRAME_SIZE;
+        let end = start.saturating_add(DATA_FRAME_SIZE).min(self.data_length);
 
         let mut builder = FrameBuilder::new(
             IdBuilder::from_pgn(PGN::TransportProtocolDataTransfer)
@@ -764,10 +1064,12 @@ impl PeerTransport {
         let chunk = &self.data[start..end];
         payload[1..=chunk.len()].copy_from_slice(chunk);
 
+        self.highest_seq_sent = self.highest_seq_sent.max(seq);
         self.next_seq = self.next_seq.saturating_add(1);
         self.window_remaining -= 1;
         if self.window_remaining == 0 || self.next_seq > self.total_packets {
             self.state = PeerTransportState::WaitingForCts;
+            self.elapsed_ms = 0;
         }
 
         Some(builder.set_len(8).build())
@@ -794,6 +1096,12 @@ impl PeerTransport {
         if frame.id().pgn() != PGN::TransportProtocolConnectionManagement {
             return None;
         }
+        if !matches!(
+            self.state,
+            PeerTransportState::WaitingForCts | PeerTransportState::SendingData
+        ) {
+            return None;
+        }
         let cm = ConnectionManagementMessage::try_from_pdu(frame.as_ref()).ok()?;
         match cm {
             ConnectionManagementMessage::ClearToSend {
@@ -808,27 +1116,46 @@ impl PeerTransport {
                     return Some(self.abort_frame(AbortReason::CtsDuringTransfer));
                 }
                 if packets_to_send == 0 {
-                    // CTS Hold: stay in WaitingForCts
+                    // CTS Hold: stay in WaitingForCts with T4 timer
                     self.state = PeerTransportState::WaitingForCts;
+                    self.on_hold = true;
+                    self.elapsed_ms = 0;
                     return None;
                 }
                 if next_packet_number == 0 || next_packet_number > self.total_packets {
                     return Some(self.abort_frame(AbortReason::BadSequence));
                 }
+                if next_packet_number <= self.highest_seq_sent {
+                    self.retransmit_count = self.retransmit_count.saturating_add(1);
+                    if self.retransmit_count > self.max_retransmits {
+                        return Some(self.abort_frame(AbortReason::MaxRetransmit));
+                    }
+                }
                 self.next_seq = next_packet_number;
                 self.window_remaining = packets_to_send.min(self.max_packets_per_cts);
+                self.on_hold = false;
+                self.elapsed_ms = 0;
                 self.state = PeerTransportState::SendingData;
                 None
             }
-            ConnectionManagementMessage::EndOfMessageAcknowledgment { pgn, .. } => {
-                if pgn == self.pgn {
+            ConnectionManagementMessage::EndOfMessageAcknowledgment {
+                message_size,
+                total_packets,
+                pgn,
+            } => {
+                if pgn == self.pgn
+                    && usize::from(message_size) == self.data_length
+                    && total_packets == self.total_packets
+                {
                     self.state = PeerTransportState::Completed;
+                    self.elapsed_ms = 0;
                 }
                 None
             }
             ConnectionManagementMessage::Abort { reason, pgn } => {
                 if pgn == self.pgn {
                     self.state = PeerTransportState::Aborted(reason);
+                    self.elapsed_ms = 0;
                 }
                 None
             }
@@ -837,109 +1164,135 @@ impl PeerTransport {
     }
 
     fn handle_receiver_frame(&mut self, frame: &Frame) -> Option<Frame> {
-        let pgn = frame.id().pgn();
-        if pgn == PGN::TransportProtocolConnectionManagement {
-            let cm = ConnectionManagementMessage::try_from_pdu(frame.as_ref()).ok()?;
-            match cm {
-                ConnectionManagementMessage::RequestToSend {
-                    message_size,
-                    total_packets,
-                    max_packets_per_cts,
-                    pgn,
-                } => {
-                    self.pgn = pgn;
-                    let size = usize::from(message_size);
-                    if size == 0 || size > DATA_MAX_LENGTH || total_packets == 0 {
-                        return Some(self.abort_frame(AbortReason::TotalSizeTooLarge));
-                    }
-                    self.data.fill(PDU_NOT_AVAILABLE);
-                    self.data_length = size;
-                    self.total_packets = total_packets;
-                    self.next_seq = 1;
-                    let sender_cap = if max_packets_per_cts == 0 {
-                        total_packets
-                    } else {
-                        max_packets_per_cts
-                    };
-                    let window = self
-                        .max_packets_per_cts
-                        .min(sender_cap)
-                        .min(total_packets)
-                        .max(1);
-                    self.window_remaining = window;
-                    self.state = PeerTransportState::ReceivingData;
-                    Some(
-                        self.build_cm_frame(ConnectionManagementMessage::ClearToSend {
-                            packets_to_send: window,
-                            next_packet_number: 1,
-                            pgn: self.pgn,
-                        }),
-                    )
+        match frame.id().pgn() {
+            PGN::TransportProtocolConnectionManagement => self.handle_receiver_cm(frame),
+            PGN::TransportProtocolDataTransfer => self.handle_receiver_dt(frame),
+            _ => None,
+        }
+    }
+
+    fn handle_receiver_cm(&mut self, frame: &Frame) -> Option<Frame> {
+        let cm = ConnectionManagementMessage::try_from_pdu(frame.as_ref()).ok()?;
+        match cm {
+            ConnectionManagementMessage::RequestToSend {
+                message_size,
+                total_packets,
+                max_packets_per_cts,
+                pgn,
+            } => {
+                if self.state == PeerTransportState::ReceivingData {
+                    return Some(self.abort_frame(AbortReason::AlreadyInSession));
                 }
-                ConnectionManagementMessage::Abort { reason, pgn } => {
-                    if pgn == self.pgn {
-                        self.state = PeerTransportState::Aborted(reason);
-                    }
-                    None
+                self.pgn = pgn;
+                let size = usize::from(message_size);
+                let required_packets = size.div_ceil(DATA_FRAME_SIZE);
+                if size == 0
+                    || size > Self::EFFECTIVE_CAP
+                    || total_packets == 0
+                    || usize::from(total_packets) != required_packets
+                {
+                    return Some(self.abort_frame(AbortReason::TotalSizeTooLarge));
                 }
-                _ => None,
-            }
-        } else if pgn == PGN::TransportProtocolDataTransfer {
-            if self.state != PeerTransportState::ReceivingData {
-                return Some(self.abort_frame(AbortReason::UnexpectedDt));
-            }
-            let data = frame.as_ref();
-            if data.len() < 2 {
-                return Some(self.abort_frame(AbortReason::BadSequence));
-            }
-            let seq = data[0];
-            if seq != self.next_seq {
-                let reason = if seq < self.next_seq {
-                    AbortReason::DuplicateSequence
+                self.data.fill(PDU_NOT_AVAILABLE);
+                self.data_length = size;
+                self.total_packets = total_packets;
+                self.next_seq = 1;
+                let sender_cap = if max_packets_per_cts == 0 {
+                    total_packets
                 } else {
-                    AbortReason::BadSequence
+                    max_packets_per_cts
                 };
-                return Some(self.abort_frame(reason));
-            }
-
-            let start = (usize::from(seq) - 1) * DATA_FRAME_SIZE;
-            let chunk = &data[1..];
-            let end = (start + chunk.len()).min(self.data_length);
-            let copy_len = end.saturating_sub(start);
-            self.data[start..end].copy_from_slice(&chunk[..copy_len]);
-
-            self.next_seq = self.next_seq.saturating_add(1);
-            self.window_remaining = self.window_remaining.saturating_sub(1);
-
-            if self.next_seq > self.total_packets {
-                self.state = PeerTransportState::Completed;
-                #[allow(clippy::cast_possible_truncation)]
-                let message_size = self.data_length as u16;
-                return Some(self.build_cm_frame(
-                    ConnectionManagementMessage::EndOfMessageAcknowledgment {
-                        message_size,
-                        total_packets: self.total_packets,
-                        pgn: self.pgn,
-                    },
-                ));
-            }
-
-            if self.window_remaining == 0 {
-                let remaining = self.total_packets - self.next_seq + 1;
-                let window = self.max_packets_per_cts.min(remaining).max(1);
+                let window = self
+                    .max_packets_per_cts
+                    .min(sender_cap)
+                    .min(total_packets)
+                    .max(1);
                 self.window_remaining = window;
-                return Some(
+                self.awaiting_window_start = true;
+                self.elapsed_ms = 0;
+                self.state = PeerTransportState::ReceivingData;
+                Some(
                     self.build_cm_frame(ConnectionManagementMessage::ClearToSend {
                         packets_to_send: window,
-                        next_packet_number: self.next_seq,
+                        next_packet_number: 1,
                         pgn: self.pgn,
                     }),
-                );
+                )
             }
-            None
-        } else {
-            None
+            ConnectionManagementMessage::Abort { reason, pgn } => {
+                if self.state == PeerTransportState::ReceivingData && pgn == self.pgn {
+                    self.state = PeerTransportState::Aborted(reason);
+                    self.elapsed_ms = 0;
+                }
+                None
+            }
+            _ => None,
         }
+    }
+
+    fn handle_receiver_dt(&mut self, frame: &Frame) -> Option<Frame> {
+        if self.state != PeerTransportState::ReceivingData {
+            return Some(self.abort_frame(AbortReason::UnexpectedDt));
+        }
+        let &[seq, ref chunk @ ..] = frame.as_ref() else {
+            return Some(self.abort_frame(AbortReason::BadSequence));
+        };
+        if chunk.is_empty() {
+            return Some(self.abort_frame(AbortReason::BadSequence));
+        }
+        if seq != self.next_seq {
+            let reason = if seq < self.next_seq {
+                AbortReason::DuplicateSequence
+            } else {
+                AbortReason::BadSequence
+            };
+            return Some(self.abort_frame(reason));
+        }
+
+        let start = usize::from(seq.saturating_sub(1)) * DATA_FRAME_SIZE;
+        let needed = self.data_length.saturating_sub(start).min(DATA_FRAME_SIZE);
+        if chunk.len() < needed {
+            return Some(self.abort_frame(AbortReason::BadSequence));
+        }
+        let end = start.saturating_add(chunk.len()).min(self.data_length);
+        let copy_len = end.saturating_sub(start);
+        self.data[start..end].copy_from_slice(&chunk[..copy_len]);
+
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.window_remaining = self.window_remaining.saturating_sub(1);
+        self.awaiting_window_start = false;
+        self.elapsed_ms = 0;
+
+        if self.next_seq > self.total_packets {
+            self.state = PeerTransportState::Completed;
+            #[allow(clippy::cast_possible_truncation)]
+            let message_size = self.data_length as u16;
+            return Some(self.build_cm_frame(
+                ConnectionManagementMessage::EndOfMessageAcknowledgment {
+                    message_size,
+                    total_packets: self.total_packets,
+                    pgn: self.pgn,
+                },
+            ));
+        }
+
+        if self.window_remaining == 0 {
+            let remaining = self
+                .total_packets
+                .saturating_sub(self.next_seq)
+                .saturating_add(1);
+            let window = self.max_packets_per_cts.min(remaining).max(1);
+            self.window_remaining = window;
+            self.awaiting_window_start = true;
+            return Some(
+                self.build_cm_frame(ConnectionManagementMessage::ClearToSend {
+                    packets_to_send: window,
+                    next_packet_number: self.next_seq,
+                    pgn: self.pgn,
+                }),
+            );
+        }
+        None
     }
 }
 

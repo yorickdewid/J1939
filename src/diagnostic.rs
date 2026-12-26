@@ -385,22 +385,24 @@ impl<'a> DiagnosticMessage<'a> {
     /// Returns the diagnostic lamp and flash statuses.
     #[must_use]
     pub fn lamps(&self) -> LampStatuses {
-        LampStatuses::from_bytes([self.pdu[0], self.pdu[1]])
+        match *self.pdu {
+            [b0, b1, ..] => LampStatuses::from_bytes([b0, b1]),
+            _ => LampStatuses::default(),
+        }
     }
 
     /// Returns the number of 4-byte DTC slots present in the PDU.
     #[must_use]
     pub fn dtc_count(&self) -> usize {
-        (self.pdu.len() - 2) / 4
+        self.pdu.len().saturating_sub(2) / 4
     }
 
     /// Iterates over all raw 4-byte DTC slots in the PDU (including an all-zero "no fault" slot).
     #[must_use]
     pub fn dtcs(&self) -> DtcIter<'a> {
         let count = self.dtc_count();
-        DtcIter {
-            bytes: &self.pdu[2..2 + count * 4],
-        }
+        let bytes = self.pdu.get(2..2 + count * 4).unwrap_or(&[]);
+        DtcIter { bytes }
     }
 
     /// Iterates over active/non-empty DTCs (filtering out the all-zero "no fault" sentinel).
@@ -415,7 +417,8 @@ impl<'a> DiagnosticMessage<'a> {
     /// - 2+ DTCs: writes `2 + 4 * dtcs.len()` bytes suitable for [`crate::transport::BroadcastTransport`].
     ///
     /// # Errors
-    /// Returns [`DecodeError::BufferTooSmall`] if `buf` cannot hold the encoded payload.
+    /// Returns [`DecodeError::InvalidData`] if the required length overflows `usize`, or
+    /// [`DecodeError::BufferTooSmall`] if `buf` cannot hold the encoded payload.
     pub fn encode_into(
         lamps: LampStatuses,
         dtcs: &[DiagnosticTroubleCode],
@@ -424,7 +427,10 @@ impl<'a> DiagnosticMessage<'a> {
         let required = if dtcs.len() <= 1 {
             8
         } else {
-            2 + dtcs.len() * 4
+            dtcs.len()
+                .checked_mul(4)
+                .and_then(|n| n.checked_add(2))
+                .ok_or(DecodeError::InvalidData)?
         };
         if buf.len() < required {
             return Err(DecodeError::BufferTooSmall {
@@ -437,19 +443,21 @@ impl<'a> DiagnosticMessage<'a> {
         buf[0] = lamp_bytes[0];
         buf[1] = lamp_bytes[1];
 
-        if dtcs.is_empty() {
+        if let Some((first, rest)) = dtcs.split_first() {
+            if rest.is_empty() {
+                buf[2..6].copy_from_slice(&first.to_bytes());
+                buf[6] = PDU_NOT_AVAILABLE;
+                buf[7] = PDU_NOT_AVAILABLE;
+            } else {
+                for (i, dtc) in dtcs.iter().enumerate() {
+                    let offset = 2 + i * 4;
+                    buf[offset..offset + 4].copy_from_slice(&dtc.to_bytes());
+                }
+            }
+        } else {
             buf[2..6].copy_from_slice(&[0, 0, 0, 0]);
             buf[6] = PDU_NOT_AVAILABLE;
             buf[7] = PDU_NOT_AVAILABLE;
-        } else if dtcs.len() == 1 {
-            buf[2..6].copy_from_slice(&dtcs[0].to_bytes());
-            buf[6] = PDU_NOT_AVAILABLE;
-            buf[7] = PDU_NOT_AVAILABLE;
-        } else {
-            for (i, dtc) in dtcs.iter().enumerate() {
-                let offset = 2 + i * 4;
-                buf[offset..offset + 4].copy_from_slice(&dtc.to_bytes());
-            }
         }
 
         Ok(required)
@@ -466,17 +474,11 @@ impl Iterator for DtcIter<'_> {
     type Item = DiagnosticTroubleCode;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.bytes.len() < 4 {
+        let &[b0, b1, b2, b3, ref rest @ ..] = self.bytes else {
             return None;
-        }
-        let dtc = DiagnosticTroubleCode::from_bytes([
-            self.bytes[0],
-            self.bytes[1],
-            self.bytes[2],
-            self.bytes[3],
-        ]);
-        self.bytes = &self.bytes[4..];
-        Some(dtc)
+        };
+        self.bytes = rest;
+        Some(DiagnosticTroubleCode::from_bytes([b0, b1, b2, b3]))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -510,40 +512,36 @@ impl Message1 {
     /// # Errors
     /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 6 bytes.
     pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
-        if pdu.len() < 6 {
+        let &[b0, b1, b2, b3, b4, b5, ..] = pdu else {
             return Err(DecodeError::InvalidLength {
                 expected: 6,
                 actual: pdu.len(),
             });
-        }
-        Ok(Self::from_pdu(pdu))
+        };
+        Ok(Self {
+            protect_lamp: LampStatus::from_value(b0),
+            amber_warning_lamp: LampStatus::from_value(b0 >> 2),
+            red_stop_lamp: LampStatus::from_value(b0 >> 4),
+            malfunction_indicator_lamp: LampStatus::from_value(b0 >> 6),
+            protect_lamp_flash: FlashStatus::from_value(b1),
+            amber_warning_lamp_flash: FlashStatus::from_value(b1 >> 2),
+            red_stop_lamp_flash: FlashStatus::from_value(b1 >> 4),
+            malfunction_indicator_lamp_flash: FlashStatus::from_value(b1 >> 6),
+            suspect_parameter_number: u32::from(b2)
+                | (u32::from(b3) << 8)
+                | ((u32::from(b4 >> 5) & 0x7) << 16),
+            failure_mode_identifier: b4 & 0x1F,
+            spn_conversion_method: b5 >> 7,
+            occurrence_count: b5 & 0x7F,
+        })
     }
 
     /// # Panics
     /// Panics if `pdu` has fewer than 6 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 6,
-            "DM1 Message1 requires at least 6 bytes, got {}",
-            pdu.len()
-        );
-        Self {
-            protect_lamp: LampStatus::from_value(pdu[0]),
-            amber_warning_lamp: LampStatus::from_value(pdu[0] >> 2),
-            red_stop_lamp: LampStatus::from_value(pdu[0] >> 4),
-            malfunction_indicator_lamp: LampStatus::from_value(pdu[0] >> 6),
-            protect_lamp_flash: FlashStatus::from_value(pdu[1]),
-            amber_warning_lamp_flash: FlashStatus::from_value(pdu[1] >> 2),
-            red_stop_lamp_flash: FlashStatus::from_value(pdu[1] >> 4),
-            malfunction_indicator_lamp_flash: FlashStatus::from_value(pdu[1] >> 6),
-            suspect_parameter_number: u32::from(pdu[2])
-                | (u32::from(pdu[3]) << 8)
-                | ((u32::from(pdu[4] >> 5) & 0x7) << 16),
-            failure_mode_identifier: pdu[4] & 0x1F,
-            spn_conversion_method: pdu[5] >> 7,
-            occurrence_count: pdu[5] & 0x7F,
-        }
+        Self::try_from_pdu(pdu)
+            .unwrap_or_else(|_| panic!("DM1 Message1 requires at least 6 bytes, got {}", pdu.len()))
     }
 
     #[must_use]

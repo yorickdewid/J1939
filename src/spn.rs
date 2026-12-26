@@ -30,40 +30,36 @@ impl TimeDate {
     /// # Errors
     /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 6 bytes.
     pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
-        if pdu.len() < 6 {
+        let &[b0, b1, b2, b3, b4, b5, ref rest @ ..] = pdu else {
             return Err(DecodeError::InvalidLength {
                 expected: 6,
                 actual: pdu.len(),
             });
-        }
-        Ok(Self::from_pdu(pdu))
+        };
+        let local_minute_offset = rest.first().copied().and_then(slots::minute_offset::dec);
+        let local_hour_offset = rest.get(1).copied().and_then(slots::hour_offset::dec);
+        Ok(Self {
+            year: i32::from(b5) + 1985,
+            month: u32::from(b3),
+            day: u32::from(b4 >> 2),
+            hour: u32::from(b2),
+            minute: u32::from(b1),
+            second: u32::from(b0 >> 2),
+            local_minute_offset,
+            local_hour_offset,
+        })
     }
 
     /// # Panics
     /// Panics if `pdu` has fewer than 6 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 6,
-            "TimeDate::from_pdu requires at least 6 bytes, got {}",
-            pdu.len()
-        );
-        let local_minute_offset =
-            if pdu.len() >= 7 { Some(pdu[6]) } else { None }.and_then(slots::minute_offset::dec);
-        let local_hour_offset =
-            if pdu.len() >= 8 { Some(pdu[7]) } else { None }.and_then(slots::hour_offset::dec);
-        Self {
-            year: i32::from(pdu[5]) + 1985,
-            month: u32::from(pdu[3]),
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            day: (f32::from(pdu[4]) * 0.25) as u32,
-            hour: u32::from(pdu[2]),
-            minute: u32::from(pdu[1]),
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            second: (f32::from(pdu[0]) * 0.25) as u32,
-            local_minute_offset,
-            local_hour_offset,
-        }
+        Self::try_from_pdu(pdu).unwrap_or_else(|_| {
+            panic!(
+                "TimeDate::from_pdu requires at least 6 bytes, got {}",
+                pdu.len()
+            )
+        })
     }
 
     #[must_use]
@@ -785,43 +781,53 @@ impl VehiclePositionMessage {
     /// # Errors
     /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
     pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
-        if pdu.len() < 8 {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = pdu else {
             return Err(DecodeError::InvalidLength {
                 expected: 8,
                 actual: pdu.len(),
             });
-        }
-        Ok(Self::from_pdu(pdu))
+        };
+        Ok(Self {
+            latitude: crate::classify_u32([b0, b1, b2, b3])
+                .ok()
+                .map(|raw| (f64::from(raw) * 1e-7 - 210.0).clamp(-210.0, 211.108_121_5)),
+            longitude: crate::classify_u32([b4, b5, b6, b7])
+                .ok()
+                .map(|raw| (f64::from(raw) * 1e-7 - 210.0).clamp(-210.0, 211.108_121_5)),
+        })
     }
 
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 8,
-            "VehiclePositionMessage::from_pdu requires at least 8 bytes, got {}",
-            pdu.len()
-        );
-        Self {
-            latitude: crate::classify_u32([pdu[0], pdu[1], pdu[2], pdu[3]])
-                .ok()
-                .map(|raw| (f64::from(raw) * 1e-7 - 210.0).clamp(-210.0, 211.108_121_5)),
-            longitude: crate::classify_u32([pdu[4], pdu[5], pdu[6], pdu[7]])
-                .ok()
-                .map(|raw| (f64::from(raw) * 1e-7 - 210.0).clamp(-210.0, 211.108_121_5)),
-        }
+        Self::try_from_pdu(pdu).unwrap_or_else(|_| {
+            panic!(
+                "VehiclePositionMessage::from_pdu requires at least 8 bytes, got {}",
+                pdu.len()
+            )
+        })
     }
 
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
-        let lat_bytes = self.latitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
-            (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32).to_le_bytes()
-        });
-        let lon_bytes = self.longitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
-            (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32).to_le_bytes()
-        });
+        let lat_bytes = match self.latitude {
+            Some(v) if v.is_finite() => {
+                let raw = (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32)
+                    .min(0xFAFF_FFFF);
+                raw.to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 4],
+        };
+        let lon_bytes = match self.longitude {
+            Some(v) if v.is_finite() => {
+                let raw = (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32)
+                    .min(0xFAFF_FFFF);
+                raw.to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 4],
+        };
 
         [
             lat_bytes[0],
@@ -871,54 +877,59 @@ impl FuelEconomyMessage {
     /// # Errors
     /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
     pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
-        if pdu.len() < 7 {
+        let &[b0, b1, b2, b3, b4, b5, b6, ..] = pdu else {
             return Err(DecodeError::InvalidLength {
                 expected: 7,
                 actual: pdu.len(),
             });
-        }
-        Ok(Self::from_pdu(pdu))
+        };
+        Ok(Self {
+            fuel_rate: crate::classify_u16([b0, b1])
+                .ok()
+                .map(|raw| (f32::from(raw) * 0.05).clamp(0.0, 3212.75)),
+            instantaneous_fuel_economy: crate::classify_u16([b2, b3])
+                .ok()
+                .map(|raw| (f32::from(raw) * (1.0 / 512.0)).clamp(0.0, 125.498_05)),
+            average_fuel_economy: crate::classify_u16([b4, b5])
+                .ok()
+                .map(|raw| (f32::from(raw) * (1.0 / 512.0)).clamp(0.0, 125.498_05)),
+            throttle_position: slots::position_level::dec(b6),
+        })
     }
 
     /// # Panics
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(
-            pdu.len() >= 7,
-            "FuelEconomyMessage::from_pdu requires at least 7 bytes, got {}",
-            pdu.len()
-        );
-        Self {
-            fuel_rate: crate::classify_u16([pdu[0], pdu[1]])
-                .ok()
-                .map(|raw| (f32::from(raw) * 0.05).clamp(0.0, 3212.75)),
-            instantaneous_fuel_economy: crate::classify_u16([pdu[2], pdu[3]])
-                .ok()
-                .map(|raw| (f32::from(raw) * (1.0 / 512.0)).clamp(0.0, 125.5)),
-            average_fuel_economy: crate::classify_u16([pdu[4], pdu[5]])
-                .ok()
-                .map(|raw| (f32::from(raw) * (1.0 / 512.0)).clamp(0.0, 125.5)),
-            throttle_position: slots::position_level::dec(pdu[6]),
-        }
+        Self::try_from_pdu(pdu).unwrap_or_else(|_| {
+            panic!(
+                "FuelEconomyMessage::from_pdu requires at least 7 bytes, got {}",
+                pdu.len()
+            )
+        })
     }
 
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
-        let fuel_rate_bytes = self.fuel_rate.map_or([PDU_NOT_AVAILABLE; 2], |v| {
-            ((v.clamp(0.0, 3212.75) * 20.0 + 0.5) as u16).to_le_bytes()
-        });
-        let inst_bytes = self
-            .instantaneous_fuel_economy
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| {
-                ((v.clamp(0.0, 125.5) * 512.0 + 0.5) as u16).to_le_bytes()
-            });
-        let avg_bytes = self
-            .average_fuel_economy
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| {
-                ((v.clamp(0.0, 125.5) * 512.0 + 0.5) as u16).to_le_bytes()
-            });
+        let fuel_rate_bytes = match self.fuel_rate {
+            Some(v) if v.is_finite() => {
+                (((v.clamp(0.0, 3212.75) * 20.0 + 0.5) as u16).min(0xFAFF)).to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 2],
+        };
+        let inst_bytes = match self.instantaneous_fuel_economy {
+            Some(v) if v.is_finite() => {
+                (((v.clamp(0.0, 125.498_05) * 512.0 + 0.5) as u16).min(0xFAFF)).to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 2],
+        };
+        let avg_bytes = match self.average_fuel_economy {
+            Some(v) if v.is_finite() => {
+                (((v.clamp(0.0, 125.498_05) * 512.0 + 0.5) as u16).min(0xFAFF)).to_le_bytes()
+            }
+            _ => [PDU_NOT_AVAILABLE; 2],
+        };
 
         [
             fuel_rate_bytes[0],
@@ -3349,9 +3360,17 @@ impl<'a> VehicleIdentificationMessage<'a> {
     /// Encode the VIN with its trailing `*` delimiter into `buf`, returning bytes written.
     ///
     /// # Errors
-    /// Returns [`DecodeError::BufferTooSmall`] if `buf.len() < self.vin.len() + 1`.
+    /// Returns [`DecodeError::InvalidData`] if `vin` contains `*` or overflows `usize`, or
+    /// [`DecodeError::BufferTooSmall`] if `buf.len() < self.vin.len() + 1`.
     pub fn encode_into(&self, buf: &mut [u8]) -> Result<usize, DecodeError> {
-        let required = self.vin.len() + 1;
+        if self.vin.as_bytes().contains(&crate::FIELD_DELIMITER) {
+            return Err(DecodeError::InvalidData);
+        }
+        let required = self
+            .vin
+            .len()
+            .checked_add(1)
+            .ok_or(DecodeError::InvalidData)?;
         if buf.len() < required {
             return Err(DecodeError::BufferTooSmall {
                 required,
@@ -3408,10 +3427,20 @@ impl<'a> ComponentIdentificationMessage<'a> {
     /// Encode `Make*Model*Serial*Unit*` into `buf`, returning bytes written.
     ///
     /// # Errors
-    /// Returns [`DecodeError::BufferTooSmall`] if `buf` cannot hold all four fields and delimiters.
+    /// Returns [`DecodeError::InvalidData`] if any field contains `*` or length overflows `usize`,
+    /// or [`DecodeError::BufferTooSmall`] if `buf` cannot hold all four fields and delimiters.
     pub fn encode_into(&self, buf: &mut [u8]) -> Result<usize, DecodeError> {
         let fields = [self.make, self.model, self.serial_number, self.unit_number];
-        let required: usize = fields.iter().map(|s| s.len() + 1).sum();
+        let mut required = 0usize;
+        for field in fields {
+            if field.as_bytes().contains(&crate::FIELD_DELIMITER) {
+                return Err(DecodeError::InvalidData);
+            }
+            required = required
+                .checked_add(field.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(DecodeError::InvalidData)?;
+        }
         if buf.len() < required {
             return Err(DecodeError::BufferTooSmall {
                 required,
@@ -3457,14 +3486,13 @@ impl<'a> SoftwareIdentificationMessage<'a> {
     /// Returns [`DecodeError::InvalidLength`] if `pdu` is empty, or [`DecodeError::InvalidData`]
     /// if the field payload is not valid UTF-8.
     pub fn try_from_pdu(pdu: &'a [u8]) -> Result<Self, DecodeError> {
-        if pdu.is_empty() {
+        let &[number_of_fields, ref rest @ ..] = pdu else {
             return Err(DecodeError::InvalidLength {
                 expected: 1,
                 actual: 0,
             });
-        }
-        let number_of_fields = pdu[0];
-        let trimmed = strip_trailing_padding(&pdu[1..]);
+        };
+        let trimmed = strip_trailing_padding(rest);
         let raw_fields = core::str::from_utf8(trimmed).map_err(|_| DecodeError::InvalidData)?;
         Ok(Self {
             number_of_fields,
@@ -3486,13 +3514,22 @@ impl<'a> SoftwareIdentificationMessage<'a> {
     /// Encode a list of software identification fields into `buf`, returning bytes written.
     ///
     /// # Errors
-    /// Returns [`DecodeError::InvalidData`] if `fields.len() > 250`, or
-    /// [`DecodeError::BufferTooSmall`] if `buf` cannot hold the encoded payload.
+    /// Returns [`DecodeError::InvalidData`] if `fields.len() > 250`, any field contains `*`, or
+    /// length overflows `usize`; or [`DecodeError::BufferTooSmall`] if `buf` is too small.
     pub fn encode_into(fields: &[&str], buf: &mut [u8]) -> Result<usize, DecodeError> {
         if fields.len() > 250 {
             return Err(DecodeError::InvalidData);
         }
-        let required: usize = 1 + fields.iter().map(|s| s.len() + 1).sum::<usize>();
+        let mut required = 1usize;
+        for field in fields {
+            if field.as_bytes().contains(&crate::FIELD_DELIMITER) {
+                return Err(DecodeError::InvalidData);
+            }
+            required = required
+                .checked_add(field.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(DecodeError::InvalidData)?;
+        }
         if buf.len() < required {
             return Err(DecodeError::BufferTooSmall {
                 required,

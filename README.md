@@ -68,13 +68,17 @@ $ candump -L can0 | cargo run --example j1939decode -- --decode
 0x0CF00400 pri=3 PGN=ElectronicEngineController1(0xF004) SA=0x00 GE=0x04 DATA=F07D7D801900F0FF | ...
 ```
 
-## Features & `no_std`
+## Features & `no_std` (Embedded / MCU Ready)
 
-This crate supports `no_std` with zero heap allocations and `#![deny(unsafe_code)]`.
+This crate is built for automotive embedded controllers and MCUs:
+- `#![no_std]` with zero heap allocations and `#![deny(unsafe_code)]`.
+- Fallible, panic-free `try_from_pdu` / `try_from_bytes` / `try_from_slice` decoding with no panic-formatting bloat on fallible paths.
+- Exact integer arithmetic across all integer SPN slots (zero soft-float `f32`/`f64` overhead on FPU-less MCUs) and `NaN`/`±Inf` protection on float encoders.
+- Compact 16-byte `Frame`, `const fn` ID/Frame/Name construction, and const-generic transport buffers (`BroadcastTransport<const N>`, `PeerTransport<const N>`) with SAE J1939-21 timeout clocks (`tick`), retransmit caps, and in-place `reset()`.
 
 Optional Cargo features:
 - `chrono` (enabled by default): `chrono::DateTime` / `NaiveDateTime` conversions for `TimeDate`.
-- `serde`: `Serialize` / `Deserialize` derives (compatible with `no_std`) on core types, PGN messages, diagnostics, and transport messages.
+- `serde`: `Serialize` / `Deserialize` derives (compatible with `no_std`, enforcing `Id`/`Frame` invariants on deserialization).
 
 # Contribution
 
