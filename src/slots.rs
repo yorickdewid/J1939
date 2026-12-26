@@ -52,7 +52,9 @@ pub mod source_address {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -75,7 +77,9 @@ pub mod count {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -148,7 +152,9 @@ pub mod temperature2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<i8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -171,7 +177,9 @@ pub mod electrical_current {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<i8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -194,7 +202,9 @@ pub mod electrical_current2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -242,7 +252,9 @@ pub mod position_level {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -266,7 +278,9 @@ pub mod position_level2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -289,7 +303,9 @@ pub mod position_level3 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -313,7 +329,9 @@ pub mod pressure {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -336,7 +354,9 @@ pub mod pressure2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -360,7 +380,9 @@ pub mod pressure3 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -422,7 +444,11 @@ pub mod liquid_fuel_usage {
         limit_upper: 2_105_540_607.5,
     };
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
         if value == [crate::PDU_NOT_AVAILABLE; 4] {
             return None;
@@ -431,7 +457,11 @@ pub mod liquid_fuel_usage {
         Some(RESOLUTION.dec(u32::from_le_bytes(value) as f32) as u32)
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn enc(value: Option<u32>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             (RESOLUTION.enc(v as f32) as u32).to_le_bytes()
@@ -481,7 +511,11 @@ pub mod distance {
         limit_upper: 526_385_151.9,
     };
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
         if value == [crate::PDU_NOT_AVAILABLE; 4] {
             return None;
@@ -490,7 +524,11 @@ pub mod distance {
         Some(RESOLUTION.dec(u32::from_le_bytes(value) as f32) as u32)
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn enc(value: Option<u32>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             (RESOLUTION.enc(v as f32) as u32).to_le_bytes()
@@ -532,7 +570,11 @@ pub mod time {
         limit_upper: 210_554_060.75,
     };
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
         if value == [crate::PDU_NOT_AVAILABLE; 4] {
             return None;
@@ -541,7 +583,11 @@ pub mod time {
         Some(RESOLUTION.dec(u32::from_le_bytes(value) as f32) as u32)
     }
 
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
     pub fn enc(value: Option<u32>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             (RESOLUTION.enc(v as f32) as u32).to_le_bytes()
@@ -568,7 +614,9 @@ pub mod minute_offset {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<i8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -582,13 +630,17 @@ pub mod hour_offset {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: u8) -> Option<i8> {
-        if value == crate::PDU_NOT_AVAILABLE { return None; }
+        if value == crate::PDU_NOT_AVAILABLE {
+            return None;
+        }
         Some(RESOLUTION.dec(f32::from(value)) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<i8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 
@@ -611,7 +663,9 @@ pub mod id {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| RESOLUTION.enc(f32::from(v)) as u8)
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
+            RESOLUTION.enc(f32::from(v)) as u8
+        })
     }
 }
 

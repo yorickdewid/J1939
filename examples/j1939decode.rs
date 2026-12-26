@@ -13,8 +13,8 @@ use j1939::spn::{
     AmbientConditionsMessage, CabIlluminationMessage, ECUHistoryMessage,
     ElectronicBrakeController1Message, ElectronicEngineController1Message,
     ElectronicEngineController2Message, ElectronicEngineController3Message,
-    EngineFluidLevelPressure1Message, EngineFluidLevelPressure2Message,
-    EngineTemperature1Message, FanDriveMessage, FuelConsumptionMessage, FuelEconomyMessage,
+    EngineFluidLevelPressure1Message, EngineFluidLevelPressure2Message, EngineTemperature1Message,
+    FanDriveMessage, FuelConsumptionMessage, FuelEconomyMessage,
     HighResolutionVehicleDistanceMessage, InletExhaustConditions1Message,
     PowerTakeoffInformationMessage, ShutdownMessage, TachographMessage, TankInformation1Message,
     TimeDate, TorqueSpeedControl1Message, VehicleDistanceMessage, VehicleElectricalPowerMessage,
@@ -48,7 +48,10 @@ fn print_summary_line(line: &str) {
         return;
     };
     if id_raw > ID_29_BIT_MAX {
-        eprintln!("warn: ID 0x{id_raw:X} exceeds 29 bits, masking to 0x{:X}", id_raw & ID_29_BIT_MAX);
+        eprintln!(
+            "warn: ID 0x{id_raw:X} exceeds 29 bits, masking to 0x{:X}",
+            id_raw & ID_29_BIT_MAX
+        );
     }
 
     let id = Id::new(id_raw);

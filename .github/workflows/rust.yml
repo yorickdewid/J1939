@@ -16,10 +16,25 @@ jobs:
 
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
+
+    - name: Check formatting
+      run: cargo fmt --check
+
+    - name: Clippy
+      run: |
+        cargo clippy --all-targets --all-features -- -D warnings
+        cargo clippy --no-default-features --lib -- -D warnings
 
     - name: Build
       run: cargo build --release --all-features
 
     - name: Run tests
-      run: cargo test --release --all-features
+      run: |
+        cargo test --release --all-features
+        cargo test --no-default-features --lib
+
+    - name: Check docs
+      env:
+        RUSTDOCFLAGS: -D warnings
+      run: cargo doc --no-deps --all-features

@@ -440,7 +440,7 @@ impl AsMut<[u8]> for FrameBuilder {
 
 #[cfg(test)]
 mod tests {
-    use crate::{FrameBuilder, Id, IdBuilder, PDUFormat, PDU_MAX_LENGTH, PDU_NOT_AVAILABLE, PGN};
+    use crate::{FrameBuilder, Id, IdBuilder, PDU_MAX_LENGTH, PDU_NOT_AVAILABLE, PDUFormat, PGN};
 
     #[test]
     fn id_decode_1() {
