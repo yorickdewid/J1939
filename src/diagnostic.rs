@@ -353,4 +353,61 @@ mod tests {
         // Verify byte 4 layout: SPN high bits in 7:5, FMI in 4:0
         assert_eq!(encoded[4], (0x2 << 5) | 0x0C);
     }
+
+    #[test]
+    fn lamp_and_flash_status_all_states() {
+        for (bits, expected) in [
+            (0b00, Some(LampStatus::Off)),
+            (0b01, Some(LampStatus::On)),
+            (0b10, Some(LampStatus::Error)),
+            (0b11, None),
+        ] {
+            assert_eq!(LampStatus::from_value(bits), expected);
+            assert_eq!(LampStatus::from_value(bits | 0xFC), expected);
+            assert_eq!(LampStatus::to_value(expected), bits);
+        }
+
+        for (bits, expected) in [
+            (0b00, Some(FlashStatus::Slow)),
+            (0b01, Some(FlashStatus::Fast)),
+            (0b10, Some(FlashStatus::Reserved)),
+            (0b11, None),
+        ] {
+            assert_eq!(FlashStatus::from_value(bits), expected);
+            assert_eq!(FlashStatus::from_value(bits | 0xFC), expected);
+            assert_eq!(FlashStatus::to_value(expected), bits);
+        }
+    }
+
+    #[test]
+    fn diagnostic_1_field_max_and_overflow_masking() {
+        let msg = Message1 {
+            protect_lamp: Some(LampStatus::Error),
+            amber_warning_lamp: Some(LampStatus::On),
+            red_stop_lamp: Some(LampStatus::Off),
+            malfunction_indicator_lamp: None,
+            protect_lamp_flash: Some(FlashStatus::Reserved),
+            amber_warning_lamp_flash: Some(FlashStatus::Fast),
+            red_stop_lamp_flash: Some(FlashStatus::Slow),
+            malfunction_indicator_lamp_flash: None,
+            suspect_parameter_number: u32::MAX, // > 19 bits, must mask to 0x7FFFF
+            failure_mode_identifier: 0xFF,      // > 5 bits, must mask to 31
+            spn_conversion_method: 0xFF,        // > 1 bit, must mask to 1
+            occurrence_count: 0xFF,             // > 7 bits, must mask to 127
+        };
+        let encoded = msg.to_pdu();
+        let decoded = Message1::from_pdu(&encoded);
+        assert_eq!(decoded.suspect_parameter_number, 0x7_FFFF);
+        assert_eq!(decoded.failure_mode_identifier, 31);
+        assert_eq!(decoded.spn_conversion_method, 1);
+        assert_eq!(decoded.occurrence_count, 127);
+        assert_eq!(encoded[6], PDU_NOT_AVAILABLE);
+        assert_eq!(encoded[7], PDU_NOT_AVAILABLE);
+    }
+
+    #[test]
+    #[should_panic(expected = "DM1 Message1 requires at least 6 bytes")]
+    fn diagnostic_1_short_pdu_panics() {
+        let _ = Message1::from_pdu(&[0x00; 5]);
+    }
 }

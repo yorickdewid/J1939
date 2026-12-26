@@ -55,12 +55,12 @@ impl TimeDate {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
         [
-            (self.second * 4) as u8,
-            self.minute as u8,
-            self.hour as u8,
-            self.month as u8,
-            (self.day * 4) as u8,
-            (self.year - 1985) as u8,
+            (self.second.min(63) * 4) as u8,
+            self.minute.min(255) as u8,
+            self.hour.min(255) as u8,
+            self.month.min(255) as u8,
+            (self.day.min(63) * 4) as u8,
+            (self.year.clamp(1985, 2235) - 1985) as u8,
             slots::minute_offset::enc(self.local_minute_offset),
             slots::hour_offset::enc(self.local_hour_offset),
         ]
@@ -221,9 +221,9 @@ pub struct ElectronicEngineController1Message {
     /// Engine Torque Mode - SPN 899.
     pub engine_torque_mode: Option<EngineTorqueMode>,
     /// Driver's Demand Engine - Percent Torque.
-    pub driver_demand: Option<u8>,
+    pub driver_demand: Option<i8>,
     /// Actual Engine - Percent Torque.
-    pub actual_engine: Option<u8>,
+    pub actual_engine: Option<i8>,
     /// Engine Speed.
     pub rpm: Option<u16>,
     /// Source Address of Controlling Device for Engine Control - SPN 1483.
@@ -255,13 +255,13 @@ impl ElectronicEngineController1Message {
     #[must_use]
     pub fn to_pdu(&self) -> [u8; 8] {
         [
-            EngineTorqueMode::to_value(self.engine_torque_mode),
+            EngineTorqueMode::to_value(self.engine_torque_mode) | 0xF0,
             slots::position_level2::enc(self.driver_demand),
             slots::position_level2::enc(self.actual_engine),
             slots::rotational_velocity::enc(self.rpm)[0],
             slots::rotational_velocity::enc(self.rpm)[1],
             slots::source_address::enc(self.source_addr),
-            EngineStarterMode::to_value(self.starter_mode),
+            EngineStarterMode::to_value(self.starter_mode) | 0xF0,
             PDU_NOT_AVAILABLE,
         ]
     }
@@ -319,7 +319,7 @@ impl ElectronicEngineController2Message {
             accelerator_pedal1_low_idle_switch: slots::bool_from_value(pdu[0]),
             accelerator_pedal_kickdown_switch: slots::bool_from_value(pdu[0] >> 2),
             road_speed_limit_status: slots::bool_from_value(pdu[0] >> 4),
-            accelerator_pedal_position1: slots::position_level2::dec(pdu[1]),
+            accelerator_pedal_position1: slots::position_level::dec(pdu[1]),
             percent_load_at_current_speed: slots::position_level3::dec(pdu[2]),
             remote_accelerator_pedal_position: slots::position_level::dec(pdu[3]),
         }
@@ -330,8 +330,9 @@ impl ElectronicEngineController2Message {
         [
             slots::bool_to_value(self.accelerator_pedal1_low_idle_switch)
                 | slots::bool_to_value(self.accelerator_pedal_kickdown_switch) << 2
-                | slots::bool_to_value(self.road_speed_limit_status) << 4,
-            slots::position_level2::enc(self.accelerator_pedal_position1),
+                | slots::bool_to_value(self.road_speed_limit_status) << 4
+                | 0xC0,
+            slots::position_level::enc(self.accelerator_pedal_position1),
             slots::position_level3::enc(self.percent_load_at_current_speed),
             slots::position_level::enc(self.remote_accelerator_pedal_position),
             PDU_NOT_AVAILABLE,
@@ -364,7 +365,7 @@ impl core::fmt::Display for ElectronicEngineController2Message {
 pub struct ElectronicEngineController3Message {
     /// The calculated torque that indicates the amount of torque required by
     /// the basic engine itself added by the loss torque of accessories.
-    pub nominal_friction_percent_torque: Option<u8>,
+    pub nominal_friction_percent_torque: Option<i8>,
     /// An indication by the engine of the optimal operating speed of the engine
     /// for the current existing conditions. These conditions may include the torque generated to accommodate powertrain demands from the
     /// operator (via the accelerator pedal), cruise control, road speed limit governors, or ASR. Dynamic commands from functions such as
@@ -531,7 +532,7 @@ pub struct TorqueSpeedControl1Message {
     /// Requested speed or speed limit - SPN 898
     pub speed: Option<u16>,
     /// Requested torque or torque limit - SPN 518
-    pub torque: Option<u8>,
+    pub torque: Option<i8>,
 }
 
 impl TorqueSpeedControl1Message {
@@ -558,7 +559,8 @@ impl TorqueSpeedControl1Message {
         [
             OverrideControlMode::to_value(self.override_control_mode)
                 | RequestedSpeedControlCondition::to_value(self.speed_control_condition) << 2
-                | OverrideControlModePriority::to_value(self.control_mode_priority) << 4,
+                | OverrideControlModePriority::to_value(self.control_mode_priority) << 4
+                | 0xC0,
             slots::rotational_velocity::enc(self.speed)[0],
             slots::rotational_velocity::enc(self.speed)[1],
             slots::position_level2::enc(self.torque),
@@ -596,7 +598,7 @@ pub struct AmbientConditionsMessage {
     /// Ambient air temperature.
     pub ambient_air_temperature: Option<i16>,
     /// Air inlet temperature.
-    pub air_inlet_temperature: Option<i8>,
+    pub air_inlet_temperature: Option<i16>,
     /// Road surface temperature.
     pub road_surface_temperature: Option<i16>,
 }
@@ -612,12 +614,7 @@ impl AmbientConditionsMessage {
             pdu.len()
         );
         Self {
-            barometric_pressure: if pdu[0] == PDU_NOT_AVAILABLE {
-                None
-            } else {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                Some((f32::from(pdu[0]) * 0.5) as u8)
-            },
+            barometric_pressure: slots::pressure6::dec(pdu[0]),
             cab_interior_temperature: slots::temperature::dec([pdu[1], pdu[2]]),
             ambient_air_temperature: slots::temperature::dec([pdu[3], pdu[4]]),
             air_inlet_temperature: slots::temperature2::dec(pdu[5]),
@@ -626,14 +623,9 @@ impl AmbientConditionsMessage {
     }
 
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
         [
-            if let Some(pressure) = self.barometric_pressure {
-                (f32::from(pressure) * 2.0) as u8
-            } else {
-                PDU_NOT_AVAILABLE
-            },
+            slots::pressure6::enc(self.barometric_pressure),
             slots::temperature::enc(self.cab_interior_temperature)[0],
             slots::temperature::enc(self.cab_interior_temperature)[1],
             slots::temperature::enc(self.ambient_air_temperature)[0],
@@ -663,19 +655,17 @@ impl core::fmt::Display for AmbientConditionsMessage {
 // Vehicle Position
 //
 
-// TODO: Not tested
 pub struct VehiclePositionMessage {
-    /// Latitude.
-    pub latitude: Option<f32>,
-    /// Longitude.
-    pub longitude: Option<f32>,
+    /// Latitude (degrees, -210.0 to +211.1081215).
+    pub latitude: Option<f64>,
+    /// Longitude (degrees, -210.0 to +211.1081215).
+    pub longitude: Option<f64>,
 }
 
 impl VehiclePositionMessage {
     /// # Panics
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
     pub fn from_pdu(pdu: &[u8]) -> Self {
         assert!(
             pdu.len() >= 8,
@@ -686,24 +676,32 @@ impl VehiclePositionMessage {
             latitude: if [pdu[0], pdu[1], pdu[2], pdu[3]] == [PDU_NOT_AVAILABLE; 4] {
                 None
             } else {
-                Some((i32::from_le_bytes([pdu[0], pdu[1], pdu[2], pdu[3]]) - 210) as f32 * 1e-7)
+                Some(
+                    (f64::from(u32::from_le_bytes([pdu[0], pdu[1], pdu[2], pdu[3]])) * 1e-7
+                        - 210.0)
+                        .clamp(-210.0, 211.108_121_5),
+                )
             },
             longitude: if [pdu[4], pdu[5], pdu[6], pdu[7]] == [PDU_NOT_AVAILABLE; 4] {
                 None
             } else {
-                Some((i32::from_le_bytes([pdu[4], pdu[5], pdu[6], pdu[7]]) - 210) as f32 * 1e-7)
+                Some(
+                    (f64::from(u32::from_le_bytes([pdu[4], pdu[5], pdu[6], pdu[7]])) * 1e-7
+                        - 210.0)
+                        .clamp(-210.0, 211.108_121_5),
+                )
             },
         }
     }
 
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
         let lat_bytes = self.latitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
-            ((v * 1e7) as i32 + 210).to_le_bytes()
+            (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32).to_le_bytes()
         });
         let lon_bytes = self.longitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
-            ((v * 1e7) as i32 + 210).to_le_bytes()
+            (((v.clamp(-210.0, 211.108_121_5) + 210.0) * 1e7 + 0.5) as u32).to_le_bytes()
         });
 
         [
@@ -734,7 +732,6 @@ impl core::fmt::Display for VehiclePositionMessage {
 // Fuel Economy
 //
 
-// TODO: Not tested
 pub struct FuelEconomyMessage {
     /// Amount of fuel consumed by engine per unit of time.
     pub fuel_rate: Option<f32>,
@@ -751,7 +748,6 @@ impl FuelEconomyMessage {
     /// # Panics
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
     pub fn from_pdu(pdu: &[u8]) -> Self {
         assert!(
             pdu.len() >= 7,
@@ -788,17 +784,17 @@ impl FuelEconomyMessage {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
         let fuel_rate_bytes = self.fuel_rate.map_or([PDU_NOT_AVAILABLE; 2], |v| {
-            ((v * 20.0) as u16).to_le_bytes()
+            ((v.clamp(0.0, 3212.75) * 20.0 + 0.5) as u16).to_le_bytes()
         });
         let inst_bytes = self
             .instantaneous_fuel_economy
             .map_or([PDU_NOT_AVAILABLE; 2], |v| {
-                ((v * 512.0) as u16).to_le_bytes()
+                ((v.clamp(0.0, 125.5) * 512.0 + 0.5) as u16).to_le_bytes()
             });
         let avg_bytes = self
             .average_fuel_economy
             .map_or([PDU_NOT_AVAILABLE; 2], |v| {
-                ((v * 512.0) as u16).to_le_bytes()
+                ((v.clamp(0.0, 125.5) * 512.0 + 0.5) as u16).to_le_bytes()
             });
 
         [
@@ -818,7 +814,7 @@ impl core::fmt::Display for FuelEconomyMessage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "Fuel rate: {} L/h; Instantaneous fuel economy: {} km/kg; Average fuel economy: {} km/kg; Throttle position: {}%",
+            "Fuel rate: {} L/h; Instantaneous fuel economy: {} km/L; Average fuel economy: {} km/L; Throttle position: {}%",
             self.fuel_rate.unwrap_or(0.0),
             self.instantaneous_fuel_economy.unwrap_or(0.0),
             self.average_fuel_economy.unwrap_or(0.0),
@@ -833,17 +829,17 @@ impl core::fmt::Display for FuelEconomyMessage {
 
 pub struct EngineFluidLevelPressure1Message {
     /// Gage pressure of fuel in system as delivered from supply pump to the injection pump.
-    pub fuel_delivery_pressure: Option<u8>,
+    pub fuel_delivery_pressure: Option<u16>,
     /// Differential crankcase blow-by pressure as measured through a tube with a venturi.
     pub extended_crankcase_blow_by_pressure: Option<u8>,
     /// Ratio of current volume of engine sump oil to maximum required volume.
     pub engine_oil_level: Option<u8>,
     /// Gage pressure of oil in engine lubrication system as provided by oil pump.
-    pub engine_oil_pressure: Option<u8>,
+    pub engine_oil_pressure: Option<u16>,
     /// Gage pressure inside engine crankcase.
     pub crankcase_pressure: Option<i16>,
     /// Gage pressure of liquid found in engine cooling system.
-    pub coolant_pressure: Option<u8>,
+    pub coolant_pressure: Option<u16>,
     /// Ratio of volume of liquid found in engine cooling system to total cooling system volume. Typical
     /// monitoring location is in the coolant expansion tank.
     pub coolant_level: Option<u8>,
@@ -1057,9 +1053,9 @@ impl ECUHistoryMessage {
 
 pub struct HighResolutionVehicleDistanceMessage {
     /// Accumulated distance traveled by the vehicle during its operation (meters).
-    pub total_vehicle_distance_m: Option<u32>,
+    pub total_vehicle_distance_m: Option<u64>,
     /// Distance traveled during trip (meters).
-    pub trip_distance_m: Option<u32>,
+    pub trip_distance_m: Option<u64>,
 }
 
 impl HighResolutionVehicleDistanceMessage {
@@ -1291,7 +1287,7 @@ impl core::fmt::Display for ECUHistoryMessage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "Total ECU distance: {} km; Total ECU run time: {} s",
+            "Total ECU distance: {} km; Total ECU run time: {} h",
             self.total_ecu_distance.unwrap_or(0),
             self.total_ecu_run_time.unwrap_or(0)
         )
@@ -1410,7 +1406,7 @@ impl FanDriveState {
             Some(Self::Timer) => 0b1100,
             Some(Self::EngineBrake) => 0b1101,
             Some(Self::Other) => 0b1110,
-            None => PDU_NOT_AVAILABLE,
+            None => 0b1111,
         }
     }
 }
@@ -1446,7 +1442,7 @@ impl FanDriveMessage {
     pub fn to_pdu(&self) -> [u8; 8] {
         [
             slots::position_level::enc(self.estimated_percent_fan_speed),
-            FanDriveState::to_value(self.fan_drive_state),
+            FanDriveState::to_value(self.fan_drive_state) | 0xF0,
             slots::rotational_velocity::enc(self.fan_speed)[0],
             slots::rotational_velocity::enc(self.fan_speed)[1],
             PDU_NOT_AVAILABLE,
@@ -1525,16 +1521,17 @@ impl ShutdownMessage {
                 | slots::bool_to_value(self.idle_shutdown_driver_alert_mode) << 2
                 | slots::bool_to_value(self.idle_shutdown_timer_override) << 4
                 | slots::bool_to_value(self.idle_shutdown_timer_state) << 6,
-            slots::bool_to_value(self.idle_shutdown_timer_function) << 6,
+            (slots::bool_to_value(self.idle_shutdown_timer_function) << 6) | 0x3F,
             slots::bool_to_value(self.ac_high_pressure_fan_switch)
                 | slots::bool_to_value(self.refrigerant_low_pressure_switch) << 2
-                | slots::bool_to_value(self.refrigerant_high_pressure_switch) << 4,
-            slots::bool_to_value(self.wait_to_start_lamp),
+                | slots::bool_to_value(self.refrigerant_high_pressure_switch) << 4
+                | 0xC0,
+            slots::bool_to_value(self.wait_to_start_lamp) | 0xFC,
             slots::bool_to_value(self.engine_protection_system_has_shutdown_engine)
                 | slots::bool_to_value(self.engine_protection_system_approaching_shutdown) << 2
                 | slots::bool_to_value(self.engine_protection_system_timer_override) << 4
                 | slots::bool_to_value(self.engine_protection_system_timer_state) << 6,
-            slots::bool_to_value(self.engine_protection_system_configuration) << 6,
+            (slots::bool_to_value(self.engine_protection_system_configuration) << 6) | 0x3F,
             PDU_NOT_AVAILABLE,
             PDU_NOT_AVAILABLE,
         ]
@@ -1570,7 +1567,7 @@ impl core::fmt::Display for ShutdownMessage {
 
 pub struct PowerTakeoffInformationMessage {
     /// Temperature of lubricant in device used to transmit engine power to auxiliary equipment.
-    pub power_takeoff_oil_temperature: Option<i8>,
+    pub power_takeoff_oil_temperature: Option<i16>,
     /// Rotational velocity of device used to transmit engine power to auxiliary equipment.
     pub power_takeoff_speed: Option<u16>,
     /// Rotational velocity selected by operator for device used to transmit engine power to
@@ -1631,7 +1628,8 @@ impl PowerTakeoffInformationMessage {
             slots::rotational_velocity::enc(self.power_takeoff_set_speed)[1],
             slots::bool_to_value(self.pto_enable_switch)
                 | slots::bool_to_value(self.remote_pto_preprogrammed_speed_control_switch) << 2
-                | slots::bool_to_value(self.remote_pto_variable_speed_control_switch) << 4,
+                | slots::bool_to_value(self.remote_pto_variable_speed_control_switch) << 4
+                | 0xC0,
             slots::bool_to_value(self.pto_set_switch)
                 | slots::bool_to_value(self.pto_coast_decelerate_switch) << 2
                 | slots::bool_to_value(self.pto_resume_switch) << 4
@@ -1666,15 +1664,15 @@ impl core::fmt::Display for PowerTakeoffInformationMessage {
 
 pub struct EngineTemperature1Message {
     /// Temperature of liquid found in engine cooling system.
-    pub engine_coolant_temperature: Option<i8>,
+    pub engine_coolant_temperature: Option<i16>,
     /// Temperature of fuel entering injectors.
-    pub fuel_temperature: Option<i8>,
+    pub fuel_temperature: Option<i16>,
     /// Temperature of the engine lubricant.
     pub engine_oil_temperature: Option<i16>,
     /// Temperature of the turbocharger lubricant.
     pub turbo_oil_temperature: Option<i16>,
     /// Temperature of liquid found in the intercooler located after the turbocharger.
-    pub engine_intercooler_temperature: Option<i8>,
+    pub engine_intercooler_temperature: Option<i16>,
     /// The current position of the thermostat used to regulate the
     /// temperature of the engine intercooler. A value of 0% represents the thermostat being completely closed and 100% represents the
     /// thermostat being completely open.
@@ -1741,11 +1739,11 @@ pub struct InletExhaustConditions1Message {
     /// Gage pressure of air measured downstream on the compressor discharge side of the turbocharger.
     /// See also SPNs 1127-1130 for alternate range and resolution. If there is one boost pressure to report and this range and resolution is
     /// adequate, this parameter should be used.
-    pub boost_pressure: Option<u8>,
+    pub boost_pressure: Option<u16>,
     /// Temperature of pre-combustion air found in intake manifold of engine air supply system.
-    pub intake_manifold_temperature: Option<i8>,
+    pub intake_manifold_temperature: Option<i16>,
     /// Absolute air pressure at inlet to intake manifold or air box.
-    pub air_inlet_pressure: Option<u8>,
+    pub air_inlet_pressure: Option<u16>,
     /// Change in engine air system pressure, measured across the filter, due to the
     /// filter and any accumulation of solid foreign matter on or in the filter. This is the measurement of the first filter in a multiple air filter
     /// system. In a single air filter application, this is the only SPN used. Filter numbering follows the guidelines noted in section, Naming
@@ -1761,36 +1759,36 @@ pub struct InletExhaustConditions1Message {
 
 impl InletExhaustConditions1Message {
     /// # Panics
-    /// Panics if `pdu` has fewer than 7 bytes.
+    /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
         assert!(
-            pdu.len() >= 7,
-            "InletExhaustConditions1Message::from_pdu requires at least 7 bytes, got {}",
+            pdu.len() >= 8,
+            "InletExhaustConditions1Message::from_pdu requires at least 8 bytes, got {}",
             pdu.len()
         );
         Self {
-            particulate_trap_inlet_pressure: None,
+            particulate_trap_inlet_pressure: slots::pressure6::dec(pdu[0]),
             boost_pressure: slots::pressure3::dec(pdu[1]),
             intake_manifold_temperature: slots::temperature2::dec(pdu[2]),
             air_inlet_pressure: slots::pressure3::dec(pdu[3]),
             air_filter_differential_pressure: slots::pressure2::dec(pdu[4]),
             exhaust_gas_temperature: slots::temperature::dec([pdu[5], pdu[6]]),
-            coolant_filter_differential_pressure: None,
+            coolant_filter_differential_pressure: slots::pressure6::dec(pdu[7]),
         }
     }
 
     #[must_use]
     pub fn to_pdu(&self) -> [u8; 8] {
         [
-            PDU_NOT_AVAILABLE,
+            slots::pressure6::enc(self.particulate_trap_inlet_pressure),
             slots::pressure3::enc(self.boost_pressure),
             slots::temperature2::enc(self.intake_manifold_temperature),
             slots::pressure3::enc(self.air_inlet_pressure),
             slots::pressure2::enc(self.air_filter_differential_pressure),
             slots::temperature::enc(self.exhaust_gas_temperature)[0],
             slots::temperature::enc(self.exhaust_gas_temperature)[1],
-            PDU_NOT_AVAILABLE,
+            slots::pressure6::enc(self.coolant_filter_differential_pressure),
         ]
     }
 }
@@ -1945,7 +1943,8 @@ impl ElectronicBrakeController1Message {
                 | slots::bool_to_value(self.atc_asr_information_signal) << 6,
             slots::source_address::enc(self.source_address),
             slots::bool_to_value(self.trailer_abs_status) << 4
-                | slots::bool_to_value(self.tractor_mounted_trailer_abs_warning_signal) << 6,
+                | slots::bool_to_value(self.tractor_mounted_trailer_abs_warning_signal) << 6
+                | 0x0F,
         ]
     }
 }
@@ -2302,6 +2301,8 @@ pub struct AcknowledgmentMessage {
     pub control_byte: Option<AcknowledgmentType>,
     /// Group function value related to the acknowledgment.
     pub group_function_value: u8,
+    /// Address of the node whose message is being acknowledged (SPN 331, `0xFF` if N/A).
+    pub address_acknowledged: u8,
     /// Parameter Group Number being acknowledged.
     pub pgn: crate::pgn::PGN,
 }
@@ -2319,6 +2320,7 @@ impl AcknowledgmentMessage {
         Self {
             control_byte: AcknowledgmentType::from_value(pdu[0]),
             group_function_value: pdu[1],
+            address_acknowledged: pdu[4],
             pgn: crate::pgn::PGN::from_le_bytes([pdu[5], pdu[6], pdu[7]]),
         }
     }
@@ -2331,7 +2333,7 @@ impl AcknowledgmentMessage {
             self.group_function_value,
             0xFF, // Reserved
             0xFF, // Reserved
-            0xFF, // Reserved
+            self.address_acknowledged,
             pgn_bytes[0],
             pgn_bytes[1],
             pgn_bytes[2],
@@ -2343,8 +2345,8 @@ impl core::fmt::Display for AcknowledgmentMessage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "Acknowledgment: {:?}; Group Function: {}; PGN: {:?}",
-            self.control_byte, self.group_function_value, self.pgn
+            "Acknowledgment: {:?}; Group Function: {}; Address Acknowledged: 0x{:02X}; PGN: {:?}",
+            self.control_byte, self.group_function_value, self.address_acknowledged, self.pgn
         )
     }
 }
@@ -2410,7 +2412,7 @@ mod tests {
             0xFF, 0x00, 0x7D, 0x00, 0x00, 0x32, 0xFF, 0xFF,
         ]);
         assert_eq!(engine_message.engine_torque_mode, None);
-        assert_eq!(engine_message.driver_demand, Some(0));
+        assert_eq!(engine_message.driver_demand, Some(-125));
         assert_eq!(engine_message.actual_engine, Some(0));
         assert_eq!(engine_message.rpm, Some(0));
         assert_eq!(engine_message.source_addr, Some(0x32));
@@ -2438,12 +2440,16 @@ mod tests {
         let engine_message_encoded = ElectronicEngineController1Message {
             engine_torque_mode: Some(EngineTorqueMode::HighSpeedGovernor),
             driver_demand: Some(93),
-            actual_engine: Some(4),
+            actual_engine: Some(-30),
             rpm: Some(2156),
             source_addr: Some(21),
             starter_mode: Some(EngineStarterMode::StarterInhibitedOverHeat),
         }
         .to_pdu();
+        // Reserved upper nibbles must be set to 1
+        assert_eq!(engine_message_encoded[0] & 0xF0, 0xF0);
+        assert_eq!(engine_message_encoded[6] & 0xF0, 0xF0);
+
         let engine_message_decoded =
             ElectronicEngineController1Message::from_pdu(&engine_message_encoded);
 
@@ -2452,13 +2458,36 @@ mod tests {
             Some(EngineTorqueMode::HighSpeedGovernor)
         );
         assert_eq!(engine_message_decoded.driver_demand, Some(93));
-        assert_eq!(engine_message_decoded.actual_engine, Some(4));
+        assert_eq!(engine_message_decoded.actual_engine, Some(-30));
         assert_eq!(engine_message_decoded.rpm, Some(2156));
         assert_eq!(engine_message_decoded.source_addr, Some(21));
         assert_eq!(
             engine_message_decoded.starter_mode,
             Some(EngineStarterMode::StarterInhibitedOverHeat)
         );
+    }
+
+    #[test]
+    fn electronic_engine_controller_2_message_1() {
+        // SPN 91 Accelerator Pedal Position 1: 0.4%/bit -> 125 raw = 50%
+        let msg = ElectronicEngineController2Message {
+            accelerator_pedal1_low_idle_switch: Some(false),
+            accelerator_pedal_kickdown_switch: Some(true),
+            road_speed_limit_status: Some(false),
+            accelerator_pedal_position1: Some(50),
+            percent_load_at_current_speed: Some(80),
+            remote_accelerator_pedal_position: Some(20),
+        };
+        let pdu = msg.to_pdu();
+        assert_eq!(pdu[0] & 0xC0, 0xC0);
+        assert_eq!(pdu[1], 125);
+        let decoded = ElectronicEngineController2Message::from_pdu(&pdu);
+        assert_eq!(decoded.accelerator_pedal1_low_idle_switch, Some(false));
+        assert_eq!(decoded.accelerator_pedal_kickdown_switch, Some(true));
+        assert_eq!(decoded.road_speed_limit_status, Some(false));
+        assert_eq!(decoded.accelerator_pedal_position1, Some(50));
+        assert_eq!(decoded.percent_load_at_current_speed, Some(80));
+        assert_eq!(decoded.remote_accelerator_pedal_position, Some(20));
     }
 
     #[test]
@@ -2478,7 +2507,7 @@ mod tests {
     #[test]
     fn electronic_engine_controller_3_message_2() {
         let engine_message_encoded = ElectronicEngineController3Message {
-            nominal_friction_percent_torque: Some(50),
+            nominal_friction_percent_torque: Some(-15),
             engines_desired_operating_speed: Some(3632),
             engines_desired_operating_speed_asymmetry_adjustment: Some(23),
         }
@@ -2488,7 +2517,7 @@ mod tests {
 
         assert_eq!(
             engine_message_decoded.nominal_friction_percent_torque,
-            Some(50)
+            Some(-15)
         );
         assert_eq!(
             engine_message_decoded.engines_desired_operating_speed,
@@ -2518,7 +2547,7 @@ mod tests {
             OverrideControlModePriority::HighestPriority
         );
         assert_eq!(torque_speed.speed, Some(0));
-        assert_eq!(torque_speed.torque, Some(0));
+        assert_eq!(torque_speed.torque, Some(-125));
     }
 
     #[test]
@@ -2722,7 +2751,7 @@ mod tests {
 
         assert_eq!(
             inlet_exhaust_conditions.particulate_trap_inlet_pressure,
-            None
+            Some(106)
         );
         assert_eq!(inlet_exhaust_conditions.boost_pressure, Some(96));
         assert_eq!(
@@ -2737,7 +2766,7 @@ mod tests {
         assert_eq!(inlet_exhaust_conditions.exhaust_gas_temperature, Some(-192));
         assert_eq!(
             inlet_exhaust_conditions.coolant_filter_differential_pressure,
-            None
+            Some(0)
         );
     }
 
@@ -2982,14 +3011,45 @@ mod tests {
     #[test]
     fn vehicle_position_roundtrip() {
         let msg = VehiclePositionMessage {
-            latitude: Some(52.0),
-            longitude: Some(4.5),
+            latitude: Some(52.367_6),
+            longitude: Some(4.904_1),
         };
         let encoded = msg.to_pdu();
+        // (52.3676 + 210.0) * 1e7 = 2_623_676_000 (u32, exceeds i32::MAX)
+        assert_eq!(
+            u32::from_le_bytes([encoded[0], encoded[1], encoded[2], encoded[3]]),
+            2_623_676_000
+        );
+        assert_eq!(
+            u32::from_le_bytes([encoded[4], encoded[5], encoded[6], encoded[7]]),
+            2_149_041_000
+        );
         let decoded = VehiclePositionMessage::from_pdu(&encoded);
-        // f32 round-trip tolerance
-        assert!((decoded.latitude.expect("latitude should decode") - 52.0).abs() < 0.01);
-        assert!((decoded.longitude.expect("longitude should decode") - 4.5).abs() < 0.01);
+        assert!((decoded.latitude.expect("latitude should decode") - 52.367_6).abs() < 1e-6);
+        assert!((decoded.longitude.expect("longitude should decode") - 4.904_1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vehicle_position_negative_and_zero() {
+        // Equator / Prime Meridian: 0.0 deg -> raw 2_100_000_000
+        let zero = VehiclePositionMessage {
+            latitude: Some(0.0),
+            longitude: Some(0.0),
+        };
+        let zero_pdu = zero.to_pdu();
+        assert_eq!(
+            u32::from_le_bytes([zero_pdu[0], zero_pdu[1], zero_pdu[2], zero_pdu[3]]),
+            2_100_000_000
+        );
+
+        // Southern / Western hemisphere
+        let neg = VehiclePositionMessage {
+            latitude: Some(-33.868_8),
+            longitude: Some(-122.419_4),
+        };
+        let decoded = VehiclePositionMessage::from_pdu(&neg.to_pdu());
+        assert!((decoded.latitude.expect("latitude should decode") - (-33.868_8)).abs() < 1e-6);
+        assert!((decoded.longitude.expect("longitude should decode") - (-122.419_4)).abs() < 1e-6);
     }
 
     #[test]
@@ -3023,6 +3083,21 @@ mod tests {
         assert!(msg.fuel_rate.is_some());
         assert!(msg.instantaneous_fuel_economy.is_some());
         assert!(msg.average_fuel_economy.is_some());
+    }
+
+    #[test]
+    fn fuel_economy_roundtrip() {
+        let msg = FuelEconomyMessage {
+            fuel_rate: Some(25.5),
+            instantaneous_fuel_economy: Some(4.25),
+            average_fuel_economy: Some(3.75),
+            throttle_position: Some(60),
+        };
+        let decoded = FuelEconomyMessage::from_pdu(&msg.to_pdu());
+        assert!((decoded.fuel_rate.expect("fuel_rate") - 25.5).abs() < 0.05);
+        assert!((decoded.instantaneous_fuel_economy.expect("inst_fe") - 4.25).abs() < 0.01);
+        assert!((decoded.average_fuel_economy.expect("avg_fe") - 3.75).abs() < 0.01);
+        assert_eq!(decoded.throttle_position, Some(60));
     }
 
     #[test]
@@ -3073,12 +3148,15 @@ mod tests {
         let msg = AcknowledgmentMessage {
             control_byte: Some(AcknowledgmentType::Negative),
             group_function_value: 0x80,
+            address_acknowledged: 0x28,
             pgn: crate::pgn::PGN::Tachograph,
         };
         let pdu = msg.to_pdu();
+        assert_eq!(pdu[4], 0x28);
         let msg2 = AcknowledgmentMessage::from_pdu(&pdu);
         assert_eq!(msg.control_byte, msg2.control_byte);
         assert_eq!(msg.group_function_value, msg2.group_function_value);
+        assert_eq!(msg.address_acknowledged, msg2.address_acknowledged);
         assert_eq!(msg.pgn, msg2.pgn);
     }
 
@@ -3100,5 +3178,343 @@ mod tests {
         let msg = AcknowledgmentMessage::from_pdu(&data);
         let encoded = msg.to_pdu();
         assert_eq!(data, encoded);
+    }
+
+    #[test]
+    fn time_date_lengths_and_clamping() {
+        // 6-byte PDU without local offsets
+        let td6 = TimeDate::from_pdu(&[40, 30, 14, 12, 100, 41]);
+        assert_eq!(td6.year, 2026);
+        assert_eq!(td6.month, 12);
+        assert_eq!(td6.day, 25);
+        assert_eq!(td6.hour, 14);
+        assert_eq!(td6.minute, 30);
+        assert_eq!(td6.second, 10);
+        assert_eq!(td6.local_minute_offset, None);
+        assert_eq!(td6.local_hour_offset, None);
+
+        // 7-byte PDU with minute offset only (0x7D = 125 -> 0 min)
+        let td7 = TimeDate::from_pdu(&[40, 30, 14, 12, 100, 41, 0x7D]);
+        assert_eq!(td7.local_minute_offset, Some(0));
+        assert_eq!(td7.local_hour_offset, None);
+
+        // 8-byte PDU with both offsets (+1h, +30m)
+        let td8 = TimeDate {
+            year: 2026,
+            month: 12,
+            day: 26,
+            hour: 11,
+            minute: 15,
+            second: 30,
+            local_minute_offset: Some(30),
+            local_hour_offset: Some(1),
+        };
+        assert_eq!(TimeDate::from_pdu(&td8.to_pdu()), td8);
+
+        // Year clamping below 1985 and above 2235 must not underflow/wrap
+        let early = TimeDate {
+            year: 1900,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            local_minute_offset: None,
+            local_hour_offset: None,
+        };
+        assert_eq!(TimeDate::from_pdu(&early.to_pdu()).year, 1985);
+
+        let late = TimeDate {
+            year: 3000,
+            ..early
+        };
+        assert_eq!(TimeDate::from_pdu(&late.to_pdu()).year, 2235);
+    }
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn time_date_chrono_roundtrip() {
+        let td = TimeDate {
+            year: 2026,
+            month: 12,
+            day: 26,
+            hour: 11,
+            minute: 14,
+            second: 45,
+            local_minute_offset: None,
+            local_hour_offset: None,
+        };
+        let dt = td
+            .as_date_time()
+            .single()
+            .expect("valid UTC date/time should convert");
+        assert_eq!(TimeDate::from_date_time(&dt), td);
+    }
+
+    #[test]
+    fn vehicle_distance_roundtrip_and_na() {
+        let msg = VehicleDistanceMessage {
+            trip_distance: Some(1_250),
+            total_vehicle_distance: Some(450_000),
+        };
+        let decoded = VehicleDistanceMessage::from_pdu(&msg.to_pdu());
+        assert_eq!(decoded.trip_distance, Some(1_250));
+        assert_eq!(decoded.total_vehicle_distance, Some(450_000));
+
+        let na = VehicleDistanceMessage::from_pdu(&[0xFF; 8]);
+        assert_eq!(na.trip_distance, None);
+        assert_eq!(na.total_vehicle_distance, None);
+    }
+
+    #[test]
+    fn ecu_history_roundtrip_and_na() {
+        let msg = ECUHistoryMessage {
+            total_ecu_distance: Some(850_000),
+            total_ecu_run_time: Some(12_345),
+        };
+        let decoded = ECUHistoryMessage::from_pdu(&msg.to_pdu());
+        assert_eq!(decoded.total_ecu_distance, Some(850_000));
+        assert_eq!(decoded.total_ecu_run_time, Some(12_345));
+
+        let na = ECUHistoryMessage::from_pdu(&[0xFF; 8]);
+        assert_eq!(na.total_ecu_distance, None);
+        assert_eq!(na.total_ecu_run_time, None);
+    }
+
+    #[test]
+    fn high_resolution_vehicle_distance_large_roundtrip() {
+        // Test > u32::MAX meters (5 billion meters = 5,000,000 km)
+        let msg = HighResolutionVehicleDistanceMessage {
+            total_vehicle_distance_m: Some(5_000_000_000),
+            trip_distance_m: Some(125_000),
+        };
+        let decoded = HighResolutionVehicleDistanceMessage::from_pdu(&msg.to_pdu());
+        assert_eq!(decoded.total_vehicle_distance_m, Some(5_000_000_000));
+        assert_eq!(decoded.trip_distance_m, Some(125_000));
+
+        let na = HighResolutionVehicleDistanceMessage::from_pdu(&[0xFF; 8]);
+        assert_eq!(na.total_vehicle_distance_m, None);
+        assert_eq!(na.trip_distance_m, None);
+    }
+
+    #[test]
+    fn tachograph_full_roundtrip_and_enum_states() {
+        let msg = TachographMessage {
+            driver1_working_state: Some(DriverWorkingState::Drive),
+            driver2_working_state: Some(DriverWorkingState::RestSleeping),
+            vehicle_motion: Some(true),
+            driver1_time_states: Some(DriverTimeRelatedStates::Limit1_15minBefore4_5h),
+            driver1_card_present: Some(true),
+            vehicle_overspeed: Some(false),
+            driver2_time_states: Some(DriverTimeRelatedStates::NormalNoLimits),
+            driver2_card_present: Some(false),
+            system_event: Some(false),
+            handling_information: Some(true),
+            tachograph_performance: Some(false),
+            direction_indicator: Some(true),
+            tachograph_output_shaft_speed: Some(1_500),
+            tachograph_vehicle_speed: Some(85),
+        };
+        let pdu = msg.to_pdu();
+        // Byte 3 bits 6..7 reserved must be 11
+        assert_eq!(pdu[2] & 0xC0, 0xC0);
+
+        let decoded = TachographMessage::from_pdu(&pdu);
+        assert_eq!(
+            decoded.driver1_working_state,
+            Some(DriverWorkingState::Drive)
+        );
+        assert_eq!(
+            decoded.driver2_working_state,
+            Some(DriverWorkingState::RestSleeping)
+        );
+        assert_eq!(decoded.vehicle_motion, Some(true));
+        assert_eq!(
+            decoded.driver1_time_states,
+            Some(DriverTimeRelatedStates::Limit1_15minBefore4_5h)
+        );
+        assert_eq!(decoded.driver1_card_present, Some(true));
+        assert_eq!(decoded.vehicle_overspeed, Some(false));
+        assert_eq!(
+            decoded.driver2_time_states,
+            Some(DriverTimeRelatedStates::NormalNoLimits)
+        );
+        assert_eq!(decoded.driver2_card_present, Some(false));
+        assert_eq!(decoded.system_event, Some(false));
+        assert_eq!(decoded.handling_information, Some(true));
+        assert_eq!(decoded.tachograph_performance, Some(false));
+        assert_eq!(decoded.direction_indicator, Some(true));
+        assert_eq!(decoded.tachograph_output_shaft_speed, Some(1_500));
+        assert_eq!(decoded.tachograph_vehicle_speed, Some(85));
+
+        // Reserved / error / N/A enum values decode to None
+        assert_eq!(DriverWorkingState::from_value(0b100), None);
+        assert_eq!(DriverWorkingState::from_value(0b110), None);
+        assert_eq!(DriverWorkingState::from_value(0b111), None);
+        assert_eq!(DriverTimeRelatedStates::from_value(0b0111), None);
+        assert_eq!(DriverTimeRelatedStates::from_value(0b1110), None);
+        assert_eq!(DriverTimeRelatedStates::from_value(0b1111), None);
+    }
+
+    #[test]
+    fn cab_illumination_and_tank_info_roundtrip() {
+        let cab = CabIlluminationMessage {
+            illumination_brightness_percent: Some(80),
+        };
+        let cab_pdu = cab.to_pdu();
+        assert_eq!(&cab_pdu[1..], &[0xFF; 7]);
+        assert_eq!(
+            CabIlluminationMessage::from_pdu(&cab_pdu).illumination_brightness_percent,
+            Some(80)
+        );
+        assert_eq!(
+            CabIlluminationMessage::from_pdu(&[0xFF]).illumination_brightness_percent,
+            None
+        );
+
+        let tank = TankInformation1Message {
+            catalyst_tank_level: Some(64),
+        };
+        let tank_pdu = tank.to_pdu();
+        assert_eq!(&tank_pdu[1..], &[0xFF; 7]);
+        assert_eq!(
+            TankInformation1Message::from_pdu(&tank_pdu).catalyst_tank_level,
+            Some(64)
+        );
+        assert_eq!(
+            TankInformation1Message::from_pdu(&[0xFF]).catalyst_tank_level,
+            None
+        );
+    }
+
+    #[test]
+    fn pto_and_shutdown_roundtrip_with_reserved_bits() {
+        let pto = PowerTakeoffInformationMessage {
+            power_takeoff_oil_temperature: Some(150), // > 127 C
+            power_takeoff_speed: Some(1_000),
+            power_takeoff_set_speed: Some(1_200),
+            pto_enable_switch: Some(true),
+            remote_pto_preprogrammed_speed_control_switch: Some(false),
+            remote_pto_variable_speed_control_switch: Some(true),
+            pto_set_switch: Some(false),
+            pto_coast_decelerate_switch: Some(false),
+            pto_resume_switch: Some(true),
+            pto_accelerate_switch: Some(false),
+        };
+        let pto_pdu = pto.to_pdu();
+        assert_eq!(pto_pdu[5] & 0xC0, 0xC0);
+        let pto_dec = PowerTakeoffInformationMessage::from_pdu(&pto_pdu);
+        assert_eq!(pto_dec.power_takeoff_oil_temperature, Some(150));
+        assert_eq!(pto_dec.power_takeoff_speed, Some(1_000));
+        assert_eq!(pto_dec.power_takeoff_set_speed, Some(1_200));
+        assert_eq!(pto_dec.pto_enable_switch, Some(true));
+        assert_eq!(pto_dec.pto_resume_switch, Some(true));
+
+        let sd = ShutdownMessage {
+            idle_shutdown_has_shutdown_engine: Some(true),
+            idle_shutdown_driver_alert_mode: Some(false),
+            idle_shutdown_timer_override: Some(true),
+            idle_shutdown_timer_state: Some(false),
+            idle_shutdown_timer_function: Some(true),
+            ac_high_pressure_fan_switch: Some(false),
+            refrigerant_low_pressure_switch: Some(true),
+            refrigerant_high_pressure_switch: Some(false),
+            wait_to_start_lamp: Some(true),
+            engine_protection_system_has_shutdown_engine: Some(false),
+            engine_protection_system_approaching_shutdown: Some(true),
+            engine_protection_system_timer_override: Some(false),
+            engine_protection_system_timer_state: Some(true),
+            engine_protection_system_configuration: Some(false),
+        };
+        let sd_pdu = sd.to_pdu();
+        // Verify all reserved bits are set to 1
+        assert_eq!(sd_pdu[1] & 0x3F, 0x3F);
+        assert_eq!(sd_pdu[2] & 0xC0, 0xC0);
+        assert_eq!(sd_pdu[3] & 0xFC, 0xFC);
+        assert_eq!(sd_pdu[5] & 0x3F, 0x3F);
+        let sd_dec = ShutdownMessage::from_pdu(&sd_pdu);
+        assert_eq!(sd_dec.idle_shutdown_has_shutdown_engine, Some(true));
+        assert_eq!(sd_dec.idle_shutdown_timer_function, Some(true));
+        assert_eq!(sd_dec.wait_to_start_lamp, Some(true));
+        assert_eq!(sd_dec.engine_protection_system_configuration, Some(false));
+    }
+
+    #[test]
+    fn high_range_pressures_and_temperatures_roundtrip() {
+        // High pressures (> 255 kPa) and positive crankcase pressure (> +6 kPa)
+        let eflp1 = EngineFluidLevelPressure1Message {
+            fuel_delivery_pressure: Some(720),
+            extended_crankcase_blow_by_pressure: Some(10),
+            engine_oil_level: Some(80),
+            engine_oil_pressure: Some(480),
+            crankcase_pressure: Some(120),
+            coolant_pressure: Some(340),
+            coolant_level: Some(92),
+        };
+        let eflp1_dec = EngineFluidLevelPressure1Message::from_pdu(&eflp1.to_pdu());
+        assert_eq!(eflp1_dec.fuel_delivery_pressure, Some(720));
+        assert_eq!(eflp1_dec.engine_oil_pressure, Some(480));
+        assert_eq!(eflp1_dec.crankcase_pressure, Some(120));
+        assert_eq!(eflp1_dec.coolant_pressure, Some(340));
+
+        // High temperatures (> 127 C for 1-byte and > 751 C for 2-byte)
+        let et1 = EngineTemperature1Message {
+            engine_coolant_temperature: Some(145),
+            fuel_temperature: Some(135),
+            engine_oil_temperature: Some(900),
+            turbo_oil_temperature: Some(1_100),
+            engine_intercooler_temperature: Some(160),
+            engine_intercooler_thermostat_opening: Some(50),
+        };
+        let et1_dec = EngineTemperature1Message::from_pdu(&et1.to_pdu());
+        assert_eq!(et1_dec.engine_coolant_temperature, Some(145));
+        assert_eq!(et1_dec.fuel_temperature, Some(135));
+        assert_eq!(et1_dec.engine_oil_temperature, Some(900));
+        assert_eq!(et1_dec.turbo_oil_temperature, Some(1_100));
+        assert_eq!(et1_dec.engine_intercooler_temperature, Some(160));
+
+        // Inlet/Exhaust with high exhaust temp (950 C), >255 kPa boost, and bytes 0 & 7
+        let ic1 = InletExhaustConditions1Message {
+            particulate_trap_inlet_pressure: Some(100),
+            boost_pressure: Some(380),
+            intake_manifold_temperature: Some(140),
+            air_inlet_pressure: Some(320),
+            air_filter_differential_pressure: Some(5),
+            exhaust_gas_temperature: Some(950),
+            coolant_filter_differential_pressure: Some(45),
+        };
+        let ic1_dec = InletExhaustConditions1Message::from_pdu(&ic1.to_pdu());
+        assert_eq!(ic1_dec.particulate_trap_inlet_pressure, Some(100));
+        assert_eq!(ic1_dec.boost_pressure, Some(380));
+        assert_eq!(ic1_dec.intake_manifold_temperature, Some(140));
+        assert_eq!(ic1_dec.air_inlet_pressure, Some(320));
+        assert_eq!(ic1_dec.exhaust_gas_temperature, Some(950));
+        assert_eq!(ic1_dec.coolant_filter_differential_pressure, Some(45));
+    }
+
+    #[test]
+    #[should_panic(expected = "TimeDate::from_pdu requires at least 6 bytes")]
+    fn time_date_short_pdu_panics() {
+        let _ = TimeDate::from_pdu(&[0; 5]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ElectronicEngineController1Message::from_pdu requires at least 7 bytes"
+    )]
+    fn eec1_short_pdu_panics() {
+        let _ = ElectronicEngineController1Message::from_pdu(&[0; 6]);
+    }
+
+    #[test]
+    #[should_panic(expected = "InletExhaustConditions1Message::from_pdu requires at least 8 bytes")]
+    fn ic1_short_pdu_panics() {
+        let _ = InletExhaustConditions1Message::from_pdu(&[0; 7]);
+    }
+
+    #[test]
+    #[should_panic(expected = "CabIlluminationMessage::from_pdu requires at least 1 byte")]
+    fn cab_illumination_empty_pdu_panics() {
+        let _ = CabIlluminationMessage::from_pdu(&[]);
     }
 }

@@ -37,6 +37,8 @@ pub enum PGN {
     ProprietarilyConfigurableMessage15,
     /// PCM16 - Proprietarily Configurable Message 16.
     ProprietarilyConfigurableMessage16,
+    /// CL - Cab Illumination Message.
+    CabIlluminationMessage,
     /// XFER - Transfer.
     Transfer,
     /// EEC2 - Electronic Engine Controller 2.
@@ -207,6 +209,7 @@ impl From<u32> for PGN {
             49_152 => PGN::ProprietarilyConfigurableMessage16,
             51_456 => PGN::Request2,
             51_712 => PGN::Transfer,
+            53_248 => PGN::CabIlluminationMessage,
             56_832 => PGN::Reset,
             59_392 => PGN::AcknowledgmentMessage,
             59_904 => PGN::Request,
@@ -293,6 +296,7 @@ impl From<PGN> for u32 {
             PGN::ProprietarilyConfigurableMessage16 => 49_152,
             PGN::Request2 => 51_456,
             PGN::Transfer => 51_712,
+            PGN::CabIlluminationMessage => 53_248,
             PGN::Reset => 56_832,
             PGN::AcknowledgmentMessage => 59_392,
             PGN::Request => 59_904,
@@ -353,5 +357,61 @@ impl From<PGN> for u32 {
             PGN::WaterInFuelIndicator => 65_279,
             PGN::ProprietaryB(value_u32) | PGN::Other(value_u32) => value_u32 & 0x3ffff,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pgn_exhaustive_18bit_roundtrip() {
+        // Every 18-bit PGN value must round-trip losslessly: u32 -> PGN -> u32 -> PGN
+        for raw in 0..=0x3_ffff_u32 {
+            let pgn = PGN::from(raw);
+            let back: u32 = pgn.into();
+            assert_eq!(back, raw, "mismatch for PGN raw {raw:#X}");
+            assert_eq!(PGN::from(back), pgn);
+        }
+    }
+
+    #[test]
+    fn pgn_le_bytes_roundtrip() {
+        let cases = [
+            (PGN::TorqueSpeedControl1, [0x00, 0x00, 0x00]),
+            (PGN::CabIlluminationMessage, [0x00, 0xD0, 0x00]),
+            (PGN::Request, [0x00, 0xEA, 0x00]),
+            (PGN::AddressClaimed, [0x00, 0xEE, 0x00]),
+            (PGN::ElectronicEngineController1, [0x04, 0xF0, 0x00]),
+            (PGN::TimeDate, [0xE6, 0xFE, 0x00]),
+            (PGN::ProprietaryB(0xFF00), [0x00, 0xFF, 0x00]),
+            (PGN::ProprietaryB(0xFFFF), [0xFF, 0xFF, 0x00]),
+            (PGN::Other(0x1_EF00), [0x00, 0xEF, 0x01]),
+            (PGN::Other(0x3_FFFF), [0xFF, 0xFF, 0x03]),
+        ];
+
+        for (pgn, expected_bytes) in cases {
+            let bytes = pgn.to_le_bytes();
+            assert_eq!(bytes, expected_bytes);
+            assert_eq!(PGN::from_le_bytes(bytes), pgn);
+        }
+    }
+
+    #[test]
+    fn pgn_masks_above_18_bits() {
+        assert_eq!(PGN::from(0xFFFF_FFFF), PGN::Other(0x3_FFFF));
+        assert_eq!(u32::from(PGN::Other(0xFFFF_FFFF)), 0x3_FFFF);
+        assert_eq!(
+            PGN::from_le_bytes([0x04, 0xF0, 0xFC]),
+            PGN::ElectronicEngineController1
+        );
+    }
+
+    #[test]
+    fn proprietary_b_boundaries() {
+        assert_eq!(PGN::from(65_279), PGN::WaterInFuelIndicator);
+        assert_eq!(PGN::from(65_280), PGN::ProprietaryB(65_280));
+        assert_eq!(PGN::from(65_535), PGN::ProprietaryB(65_535));
+        assert_eq!(PGN::from(65_536), PGN::Other(65_536));
     }
 }

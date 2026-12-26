@@ -16,8 +16,6 @@ include = ["src/**/*", "examples/**/*", "LICENSE", "README.md"]
 
 [features]
 default = ["chrono"]
-std = []
-alloc = []
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, optional = true }

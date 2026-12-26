@@ -1,5 +1,7 @@
 use crate::{
-    Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN, transport::BroadcastTransport,
+    Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN,
+    spn::{AcknowledgmentMessage, AcknowledgmentType},
+    transport::BroadcastTransport,
 };
 
 /// Create PGN request frame.
@@ -41,28 +43,27 @@ pub fn address_claimed(sa: u8, name: &Name) -> Frame {
         .build()
 }
 
-/// Create acknowledgment frame.
+/// Create acknowledgment frame (PGN 59392).
 #[must_use]
-pub fn acknowledgement(sa: u8, pgn: PGN) -> Frame {
-    let pgn_bytes = pgn.to_le_bytes();
-
+pub fn acknowledgement(
+    sa: u8,
+    ack_type: AcknowledgmentType,
+    address_acknowledged: u8,
+    pgn: PGN,
+) -> Frame {
     let id = IdBuilder::from_pgn(PGN::AcknowledgmentMessage)
         .sa(sa)
         .da(PDU_NOT_AVAILABLE)
         .build();
 
-    FrameBuilder::new(id)
-        .copy_from_slice(&[
-            0x01,
-            PDU_NOT_AVAILABLE,
-            PDU_NOT_AVAILABLE,
-            PDU_NOT_AVAILABLE,
-            PDU_NOT_AVAILABLE,
-            pgn_bytes[0],
-            pgn_bytes[1],
-            pgn_bytes[2],
-        ])
-        .build()
+    let msg = AcknowledgmentMessage {
+        control_byte: Some(ack_type),
+        group_function_value: PDU_NOT_AVAILABLE,
+        address_acknowledged,
+        pgn,
+    };
+
+    FrameBuilder::new(id).copy_from_slice(&msg.to_pdu()).build()
 }
 
 /// Assign address to node.
@@ -89,4 +90,98 @@ pub fn commanded_address(sa: u8, name: &Name, address: u8) -> [Frame; 3] {
     let frame2 = transport.next_frame();
 
     [frame0, frame1, frame2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NameBuilder;
+
+    #[test]
+    fn request_roundtrip() {
+        let frame = request(0xFF, 0x28, PGN::AddressClaimed);
+        assert_eq!(frame.id().pgn(), PGN::Request);
+        assert_eq!(frame.id().source_address(), 0x28);
+        assert_eq!(frame.id().destination_address(), Some(0xFF));
+        assert_eq!(request_from_pdu(frame.pdu()), PGN::AddressClaimed);
+    }
+
+    #[test]
+    fn acknowledgement_types() {
+        let ack = acknowledgement(0x10, AcknowledgmentType::Positive, 0x28, PGN::TimeDate);
+        assert_eq!(ack.id().pgn(), PGN::AcknowledgmentMessage);
+        assert_eq!(ack.id().source_address(), 0x10);
+        let parsed = AcknowledgmentMessage::from_pdu(ack.pdu());
+        assert_eq!(parsed.control_byte, Some(AcknowledgmentType::Positive));
+        assert_eq!(parsed.address_acknowledged, 0x28);
+        assert_eq!(parsed.pgn, PGN::TimeDate);
+
+        let nack = acknowledgement(
+            0x10,
+            AcknowledgmentType::Negative,
+            PDU_NOT_AVAILABLE,
+            PGN::Reset,
+        );
+        let parsed_nack = AcknowledgmentMessage::from_pdu(nack.pdu());
+        assert_eq!(parsed_nack.control_byte, Some(AcknowledgmentType::Negative));
+        assert_eq!(parsed_nack.address_acknowledged, PDU_NOT_AVAILABLE);
+        assert_eq!(parsed_nack.pgn, PGN::Reset);
+    }
+
+    #[test]
+    fn address_claimed_and_commanded_address() {
+        let name = NameBuilder::default()
+            .identity_number(0x12345)
+            .manufacturer_code(0x122)
+            .build();
+
+        let ac = address_claimed(0x30, &name);
+        assert_eq!(ac.id().pgn(), PGN::AddressClaimed);
+        assert_eq!(ac.id().source_address(), 0x30);
+        assert_eq!(ac.pdu(), &name.to_bytes());
+
+        let frames = commanded_address(0x00, &name, 0x42);
+        let mut rx = BroadcastTransport::new(0x00, PGN::Request);
+        for f in &frames {
+            rx.from_frame(f);
+        }
+        assert!(rx.is_complete());
+        assert_eq!(rx.pgn(), PGN::CommandedAddress);
+        assert_eq!(&rx.data()[..8], &name.to_bytes());
+        assert_eq!(rx.data()[8], 0x42);
+    }
+
+    #[test]
+    fn request_dp1_and_padded_pdu() {
+        let pgn = PGN::Other(126_720);
+        let frame = request(0x10, 0x20, pgn);
+        assert_eq!(request_from_pdu(frame.pdu()), pgn);
+
+        // Trailing padding bytes should be ignored
+        let mut padded = [PDU_NOT_AVAILABLE; 8];
+        padded[..3].copy_from_slice(&pgn.to_le_bytes());
+        assert_eq!(request_from_pdu(&padded), pgn);
+    }
+
+    #[test]
+    fn acknowledgement_all_control_types() {
+        for ack_type in [
+            AcknowledgmentType::Positive,
+            AcknowledgmentType::Negative,
+            AcknowledgmentType::AccessDenied,
+            AcknowledgmentType::Busy,
+        ] {
+            let frame = acknowledgement(0x00, ack_type, 0xF9, PGN::VehicleIdentification);
+            let parsed = AcknowledgmentMessage::from_pdu(frame.pdu());
+            assert_eq!(parsed.control_byte, Some(ack_type));
+            assert_eq!(parsed.address_acknowledged, 0xF9);
+            assert_eq!(parsed.pgn, PGN::VehicleIdentification);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "request_from_pdu requires at least 3 bytes")]
+    fn request_from_pdu_short_panics() {
+        let _ = request_from_pdu(&[0x00, 0xEE]);
+    }
 }

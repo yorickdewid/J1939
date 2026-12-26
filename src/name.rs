@@ -285,4 +285,56 @@ mod tests {
 
         assert_eq!(bytes, [0x01, 0x00, 0xE0, 0xE2, 0x09, 0x3A, 0x12, 0x00]);
     }
+
+    #[test]
+    fn test_name_all_zero_and_all_max() {
+        let zero = NameBuilder::default().build();
+        assert_eq!(zero.to_bytes(), [0x00; 8]);
+        assert_eq!(Name::from_bytes([0x00; 8]), zero);
+
+        let max = NameBuilder::default()
+            .identity_number(0x001F_FFFF)
+            .manufacturer_code(0x07FF)
+            .function_instance(0x1F)
+            .ecu_instance(0x07)
+            .function(0xFF)
+            .vehicle_system(0x7F)
+            .vehicle_system_instance(0x0F)
+            .industry_group(0x07)
+            .arbitrary_address(true)
+            .build();
+        let bytes = max.to_bytes();
+        // Byte 6 bit 0 is reserved (must stay 0)
+        assert_eq!(bytes, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xFF]);
+        assert_eq!(Name::from_bytes(bytes), max);
+    }
+
+    #[test]
+    fn test_name_direct_struct_masks_overflow_bits() {
+        // Direct construction with out-of-range fields must mask without bleeding into adjacent fields
+        let raw = Name {
+            identity_number: u32::MAX,
+            manufacturer_code: u16::MAX,
+            function_instance: u8::MAX,
+            ecu_instance: u8::MAX,
+            function: 0x55,
+            vehicle_system: u8::MAX,
+            vehicle_system_instance: u8::MAX,
+            industry_group: u8::MAX,
+            arbitrary_address: false,
+        };
+        let bytes = raw.to_bytes();
+        let decoded = Name::from_bytes(bytes);
+        assert_eq!(decoded.identity_number, 0x001F_FFFF);
+        assert_eq!(decoded.manufacturer_code, 0x07FF);
+        assert_eq!(decoded.function_instance, 0x1F);
+        assert_eq!(decoded.ecu_instance, 0x07);
+        assert_eq!(decoded.function, 0x55);
+        assert_eq!(decoded.vehicle_system, 0x7F);
+        assert_eq!(decoded.vehicle_system_instance, 0x0F);
+        assert_eq!(decoded.industry_group, 0x07);
+        assert!(!decoded.arbitrary_address);
+        // Byte 6 LSB reserved bit must be 0
+        assert_eq!(bytes[6] & 0x01, 0);
+    }
 }

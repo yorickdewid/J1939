@@ -6,20 +6,27 @@ use std::panic::{self, AssertUnwindSafe};
 const ID_29_BIT_MAX: u32 = 0x1FFF_FFFF;
 
 use j1939::Id;
+use j1939::Name;
 use j1939::PGN;
 use j1939::diagnostic;
 use j1939::protocol;
 use j1939::spn::{
-    AmbientConditionsMessage, CabIlluminationMessage, ECUHistoryMessage,
+    AcknowledgmentMessage, AmbientConditionsMessage, CabIlluminationMessage, ECUHistoryMessage,
     ElectronicBrakeController1Message, ElectronicEngineController1Message,
     ElectronicEngineController2Message, ElectronicEngineController3Message,
     EngineFluidLevelPressure1Message, EngineFluidLevelPressure2Message, EngineTemperature1Message,
     FanDriveMessage, FuelConsumptionMessage, FuelEconomyMessage,
     HighResolutionVehicleDistanceMessage, InletExhaustConditions1Message,
-    PowerTakeoffInformationMessage, ShutdownMessage, TachographMessage, TankInformation1Message,
-    TimeDate, TorqueSpeedControl1Message, VehicleDistanceMessage, VehicleElectricalPowerMessage,
-    VehiclePositionMessage,
+    PowerTakeoffInformationMessage, ResetMessage, ShutdownMessage, TachographMessage,
+    TankInformation1Message, TimeDate, TorqueSpeedControl1Message, VehicleDistanceMessage,
+    VehicleElectricalPowerMessage, VehiclePositionMessage,
 };
+
+fn strip_hex_prefix(s: &str) -> &str {
+    s.strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s)
+}
 
 fn usage() {
     println!("Usage: j1939decode <input>");
@@ -42,7 +49,7 @@ fn print_summary_line(line: &str) {
         Some((id, data)) => (id, Some(data)),
         None => (token, None),
     };
-    let id_hex = id_str.trim_start_matches("0x");
+    let id_hex = strip_hex_prefix(id_str);
     let Ok(id_raw) = u32::from_str_radix(id_hex, 16) else {
         eprintln!("skip: invalid ID `{id_str}`");
         return;
@@ -146,8 +153,24 @@ fn decode_data(pgn: PGN, data: &[u8]) {
         PGN::EngineFluidLevelPressure2 => {
             println!("  {}", EngineFluidLevelPressure2Message::from_pdu(data));
         }
-        PGN::AuxiliaryInputOutputStatus => {
+        PGN::CabIlluminationMessage => {
             println!("  {}", CabIlluminationMessage::from_pdu(data));
+        }
+        PGN::Reset => {
+            println!("  {}", ResetMessage::from_pdu(data));
+        }
+        PGN::AcknowledgmentMessage => {
+            println!("  {}", AcknowledgmentMessage::from_pdu(data));
+        }
+        PGN::AddressClaimed => {
+            if let Ok(bytes) = <[u8; 8]>::try_from(data) {
+                println!("  {}", Name::from_bytes(bytes));
+            } else {
+                eprintln!(
+                    "Decode failed: AddressClaimed requires 8 bytes, got {}",
+                    data.len()
+                );
+            }
         }
         PGN::ECUHistory => {
             println!("  {}", ECUHistoryMessage::from_pdu(data));
@@ -161,7 +184,7 @@ fn decode_data(pgn: PGN, data: &[u8]) {
         PGN::PowerTakeoffInformation => {
             println!("  {}", PowerTakeoffInformationMessage::from_pdu(data));
         }
-        PGN::DiagnosticMessage1 => {
+        PGN::DiagnosticMessage1 | PGN::DiagnosticMessage2 => {
             println!("  {}", diagnostic::Message1::from_pdu(data));
         }
         PGN::Request => {
@@ -202,7 +225,7 @@ fn main() {
     let parts: Vec<&str> = input_str.split('#').collect();
 
     let id_str = parts[0];
-    let id_hex = id_str.trim_start_matches("0x");
+    let id_hex = strip_hex_prefix(id_str);
     let Ok(id_raw) = u32::from_str_radix(id_hex, 16) else {
         eprintln!("Invalid ID: expected 29-bit CAN ID in hexadecimal (e.g. 0x18EAFF00)");
         usage();
@@ -222,6 +245,7 @@ fn main() {
     println!(" Dec: {}", id.as_raw());
     println!(" Bin: {:029b}", id.as_raw());
     println!("Priority: {}", id.priority());
+    println!("Extended Data Page (EDP): {}", id.extended_data_page());
     println!("Data Page (DP): {}", id.data_page());
     println!("Parameter Group Number (PGN): {:?}", id.pgn());
     println!(" Hex: 0x{:04X}", id.pgn_raw());
