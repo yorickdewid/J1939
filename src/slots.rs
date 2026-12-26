@@ -427,6 +427,71 @@ pub mod gear_ratio {
     }
 }
 
+/// Pressure with `16 kPa/bit` resolution (`0..=4000 kPa`).
+pub mod pressure16 {
+    pub fn dec(value: u8) -> Option<u16> {
+        let raw = crate::classify_u8(value).ok()?;
+        Some(u16::from(raw) * 16)
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn enc(value: Option<u16>) -> u8 {
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| (v.min(4000) / 16) as u8)
+    }
+}
+
+/// Compass bearing / angle with `1/128 deg/bit` resolution (`0..=501 deg`), e.g. SPN 165.
+pub mod bearing_deg {
+    pub fn dec(value: [u8; 2]) -> Option<u16> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(raw >> 7)
+    }
+
+    pub fn enc(value: Option<u16>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            (v.min(501) << 7).to_le_bytes()
+        })
+    }
+}
+
+/// Pitch angle with `1/128 deg/bit` resolution and `-200 deg` offset (`-200..=301 deg`), e.g. SPN 583.
+pub mod pitch_deg {
+    const OFFSET_SCALED: i32 = 200 * 128;
+
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn dec(value: [u8; 2]) -> Option<i16> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(((i32::from(raw) - OFFSET_SCALED) / 128) as i16)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn enc(value: Option<i16>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            let clamped = i32::from(v.clamp(-200, 301));
+            (((clamped + 200) * 128) as u16).to_le_bytes()
+        })
+    }
+}
+
+/// Altitude with `0.125 m/bit` (`1/8`) resolution and `-2500 m` offset (`-2500..=5531 m`), e.g. SPN 580.
+pub mod altitude_m {
+    const OFFSET_SCALED: i32 = 2500 * 8;
+
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn dec(value: [u8; 2]) -> Option<i16> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(((i32::from(raw) - OFFSET_SCALED) / 8) as i16)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn enc(value: Option<i16>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            let clamped = i32::from(v.clamp(-2500, 5531));
+            (((clamped + 2500) * 8) as u16).to_le_bytes()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,5 +823,30 @@ mod tests {
         let ratio = gear_ratio::dec(gear_ratio::enc(Some(3.725))).expect("valid gear ratio");
         assert!((ratio - 3.725).abs() < 0.0015);
         assert_eq!(gear_ratio::dec(gear_ratio::enc(None)), None);
+    }
+
+    #[test]
+    fn new_navigation_and_pressure_slots_roundtrip() {
+        assert_eq!(pressure16::dec(pressure16::enc(Some(1600))), Some(1600));
+        assert_eq!(pressure16::enc(Some(5000)), 250);
+        assert_eq!(pressure16::dec(0xFE), None);
+        assert_eq!(pressure16::dec(pressure16::enc(None)), None);
+
+        assert_eq!(bearing_deg::dec(bearing_deg::enc(Some(359))), Some(359));
+        assert_eq!(bearing_deg::dec(bearing_deg::enc(Some(900))), Some(501));
+        assert_eq!(bearing_deg::dec([0x00, 0xFE]), None);
+
+        assert_eq!(pitch_deg::dec(pitch_deg::enc(Some(-15))), Some(-15));
+        assert_eq!(pitch_deg::dec(pitch_deg::enc(Some(0))), Some(0));
+        assert_eq!(pitch_deg::dec(pitch_deg::enc(Some(25))), Some(25));
+        assert_eq!(pitch_deg::dec(pitch_deg::enc(Some(999))), Some(301));
+        assert_eq!(pitch_deg::dec(pitch_deg::enc(Some(-999))), Some(-200));
+        assert_eq!(pitch_deg::dec([0x00, 0xFE]), None);
+
+        assert_eq!(altitude_m::dec(altitude_m::enc(Some(-100))), Some(-100));
+        assert_eq!(altitude_m::dec(altitude_m::enc(Some(1500))), Some(1500));
+        assert_eq!(altitude_m::dec(altitude_m::enc(Some(9999))), Some(5531));
+        assert_eq!(altitude_m::dec(altitude_m::enc(Some(-9999))), Some(-2500));
+        assert_eq!(altitude_m::dec([0x00, 0xFE]), None);
     }
 }

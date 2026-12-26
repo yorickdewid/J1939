@@ -3565,6 +3565,226 @@ impl core::fmt::Display for SoftwareIdentificationMessage<'_> {
     }
 }
 
+//
+// Transmission Fluids (TF, PGN 65272)
+//
+
+/// Transmission Fluids (TF, PGN 65272 / `0xFEF8`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TransmissionFluidsMessage {
+    /// SPN 123: Clutch Pressure (`kPa`, `16 kPa/bit`, `0..=4000`).
+    pub clutch_pressure: Option<u16>,
+    /// SPN 124: Transmission Oil Level 1 (`%`, `0.4 %/bit`, `0..=100`).
+    pub transmission_oil_level: Option<u8>,
+    /// SPN 126: Transmission Filter Differential Pressure (`kPa`, `2 kPa/bit`, `0..=500`).
+    pub filter_differential_pressure: Option<u16>,
+    /// SPN 127: Transmission Oil Pressure (`kPa`, `16 kPa/bit`, `0..=4000`).
+    pub transmission_oil_pressure: Option<u16>,
+    /// SPN 177: Transmission Oil Temperature 1 (`°C`, `0.03125 °C/bit`, offset `-273`).
+    pub transmission_oil_temperature: Option<i16>,
+}
+
+impl TransmissionFluidsMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[
+            clutch,
+            oil_level,
+            filter_diff,
+            oil_pressure,
+            temp_lo,
+            temp_hi,
+            _,
+            _,
+            ..,
+        ] = pdu
+        else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            clutch_pressure: slots::pressure16::dec(clutch),
+            transmission_oil_level: slots::position_level::dec(oil_level),
+            filter_differential_pressure: slots::pressure3::dec(filter_diff),
+            transmission_oil_pressure: slots::pressure16::dec(oil_pressure),
+            transmission_oil_temperature: slots::temperature::dec([temp_lo, temp_hi]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("TransmissionFluidsMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let temp = slots::temperature::enc(self.transmission_oil_temperature);
+        [
+            slots::pressure16::enc(self.clutch_pressure),
+            slots::position_level::enc(self.transmission_oil_level),
+            slots::pressure3::enc(self.filter_differential_pressure),
+            slots::pressure16::enc(self.transmission_oil_pressure),
+            temp[0],
+            temp[1],
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+        ]
+    }
+}
+
+impl core::fmt::Display for TransmissionFluidsMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Clutch pressure: {:?} kPa; Trans oil level: {:?}%; Filter diff pressure: {:?} kPa; Trans oil pressure: {:?} kPa; Trans oil temp: {:?} °C",
+            self.clutch_pressure,
+            self.transmission_oil_level,
+            self.filter_differential_pressure,
+            self.transmission_oil_pressure,
+            self.transmission_oil_temperature
+        )
+    }
+}
+
+//
+// Vehicle Hours (VH, PGN 65255)
+//
+
+/// Vehicle Hours (VH, PGN 65255 / `0xFEE7`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VehicleHoursMessage {
+    /// SPN 246: Total Vehicle Hours (`hr`, `0.05 hr/bit`).
+    pub total_vehicle_hours: Option<u32>,
+    /// SPN 248: Total Power Takeoff Hours (`hr`, `0.05 hr/bit`).
+    pub total_pto_hours: Option<u32>,
+}
+
+impl VehicleHoursMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[vh0, vh1, vh2, vh3, pto0, pto1, pto2, pto3, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            total_vehicle_hours: slots::time::dec([vh0, vh1, vh2, vh3]),
+            total_pto_hours: slots::time::dec([pto0, pto1, pto2, pto3]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("VehicleHoursMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let vh = slots::time::enc(self.total_vehicle_hours);
+        let pto = slots::time::enc(self.total_pto_hours);
+        [vh[0], vh[1], vh[2], vh[3], pto[0], pto[1], pto[2], pto[3]]
+    }
+}
+
+impl core::fmt::Display for VehicleHoursMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Total vehicle hours: {:?} h; Total PTO hours: {:?} h",
+            self.total_vehicle_hours, self.total_pto_hours
+        )
+    }
+}
+
+//
+// Vehicle Direction/Speed (VDS, PGN 65256)
+//
+
+/// Vehicle Direction/Speed (VDS, PGN 65256 / `0xFEE8`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VehicleDirectionSpeedMessage {
+    /// SPN 165: Compass Bearing (`deg`, `1/128 deg/bit`, `0..=501`).
+    pub compass_bearing: Option<u16>,
+    /// SPN 517: Navigation-Based Vehicle Speed (`km/h`, `1/256 km/h/bit`, `0..=250`).
+    pub navigation_vehicle_speed: Option<u16>,
+    /// SPN 583: Pitch (`deg`, `1/128 deg/bit`, offset `-200`, `-200..=301`).
+    pub pitch: Option<i16>,
+    /// SPN 580: Altitude (`m`, `0.125 m/bit`, offset `-2500`, `-2500..=5531`).
+    pub altitude: Option<i16>,
+}
+
+impl VehicleDirectionSpeedMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, s0, s1, p0, p1, a0, a1, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            compass_bearing: slots::bearing_deg::dec([b0, b1]),
+            navigation_vehicle_speed: slots::velocity_linear2::dec([s0, s1]),
+            pitch: slots::pitch_deg::dec([p0, p1]),
+            altitude: slots::altitude_m::dec([a0, a1]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("VehicleDirectionSpeedMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let bearing = slots::bearing_deg::enc(self.compass_bearing);
+        let speed = slots::velocity_linear2::enc(self.navigation_vehicle_speed);
+        let pitch = slots::pitch_deg::enc(self.pitch);
+        let altitude = slots::altitude_m::enc(self.altitude);
+        [
+            bearing[0],
+            bearing[1],
+            speed[0],
+            speed[1],
+            pitch[0],
+            pitch[1],
+            altitude[0],
+            altitude[1],
+        ]
+    }
+}
+
+impl core::fmt::Display for VehicleDirectionSpeedMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Bearing: {:?} deg; Nav speed: {:?} km/h; Pitch: {:?} deg; Altitude: {:?} m",
+            self.compass_bearing, self.navigation_vehicle_speed, self.pitch, self.altitude
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4908,6 +5128,62 @@ mod tests {
             Err(DecodeError::InvalidLength {
                 expected: 1,
                 actual: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn transmission_fluids_roundtrip_and_short_pdu() {
+        let msg = TransmissionFluidsMessage {
+            clutch_pressure: Some(1280),
+            transmission_oil_level: Some(80),
+            filter_differential_pressure: Some(120),
+            transmission_oil_pressure: Some(1600),
+            transmission_oil_temperature: Some(85),
+        };
+        let pdu = msg.to_pdu();
+        assert_eq!(TransmissionFluidsMessage::try_from_pdu(&pdu), Ok(msg));
+        assert_eq!(
+            TransmissionFluidsMessage::try_from_pdu(&pdu[..7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
+            })
+        );
+    }
+
+    #[test]
+    fn vehicle_hours_roundtrip_and_short_pdu() {
+        let msg = VehicleHoursMessage {
+            total_vehicle_hours: Some(12_345),
+            total_pto_hours: Some(456),
+        };
+        let pdu = msg.to_pdu();
+        assert_eq!(VehicleHoursMessage::try_from_pdu(&pdu), Ok(msg));
+        assert_eq!(
+            VehicleHoursMessage::try_from_pdu(&[0; 4]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn vehicle_direction_speed_roundtrip_and_short_pdu() {
+        let msg = VehicleDirectionSpeedMessage {
+            compass_bearing: Some(270),
+            navigation_vehicle_speed: Some(88),
+            pitch: Some(-5),
+            altitude: Some(320),
+        };
+        let pdu = msg.to_pdu();
+        assert_eq!(VehicleDirectionSpeedMessage::try_from_pdu(&pdu), Ok(msg));
+        assert_eq!(
+            VehicleDirectionSpeedMessage::try_from_pdu(&[0; 7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
             })
         );
     }
