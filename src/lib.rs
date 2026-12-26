@@ -747,4 +747,48 @@ mod tests {
         assert_eq!(id.pgn_raw(), 0xFE6C);
         assert!(id.pgn_raw() & 0xFF != 0); // Low byte should be non-zero
     }
+
+    #[test]
+    fn frame_new_and_from_raw() {
+        let pdu = [1, 2, 3, 4, 5, 6, 7, 8];
+        let frame = crate::Frame::new(Id::new(0x0CF0_0400), pdu);
+        assert_eq!(frame.id().pgn(), PGN::ElectronicEngineController1);
+        assert_eq!(frame.pdu(), &pdu);
+        assert_eq!(frame.as_ref(), &pdu);
+        assert_eq!(frame.len(), 8);
+        assert!(!frame.is_empty());
+
+        // Top 3 bits beyond 29 bits must be masked off
+        let raw_frame = crate::Frame::from_raw(0xE0CF_0400, pdu);
+        assert_eq!(raw_frame.id().as_raw(), 0x00CF_0400);
+    }
+
+    #[test]
+    fn frame_builder_clamps_oversized_slice_and_len() {
+        let oversized = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA];
+        let frame = FrameBuilder::new(Id::new(0x18FE_F700))
+            .copy_from_slice(&oversized)
+            .build();
+        assert_eq!(frame.len(), PDU_MAX_LENGTH);
+        assert_eq!(frame.pdu(), &oversized[..PDU_MAX_LENGTH]);
+
+        let clamped_len = FrameBuilder::new(Id::new(0x18FE_F700)).set_len(64).build();
+        assert_eq!(clamped_len.len(), PDU_MAX_LENGTH);
+    }
+
+    #[test]
+    fn id_builder_all_priorities_and_pdu2_ignores_da() {
+        for prio in 0u8..=7 {
+            let id = IdBuilder::from_pgn(PGN::ElectronicEngineController1)
+                .priority(prio)
+                .da(0x42) // Must be ignored for PDU2
+                .sa(0x00)
+                .build();
+            assert_eq!(id.priority(), prio);
+            assert_eq!(id.pgn(), PGN::ElectronicEngineController1);
+            assert_eq!(id.group_extension(), Some(0x04));
+            assert_eq!(id.destination_address(), None);
+            assert!(id.is_broadcast());
+        }
+    }
 }

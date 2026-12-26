@@ -3179,4 +3179,342 @@ mod tests {
         let encoded = msg.to_pdu();
         assert_eq!(data, encoded);
     }
+
+    #[test]
+    fn time_date_lengths_and_clamping() {
+        // 6-byte PDU without local offsets
+        let td6 = TimeDate::from_pdu(&[40, 30, 14, 12, 100, 41]);
+        assert_eq!(td6.year, 2026);
+        assert_eq!(td6.month, 12);
+        assert_eq!(td6.day, 25);
+        assert_eq!(td6.hour, 14);
+        assert_eq!(td6.minute, 30);
+        assert_eq!(td6.second, 10);
+        assert_eq!(td6.local_minute_offset, None);
+        assert_eq!(td6.local_hour_offset, None);
+
+        // 7-byte PDU with minute offset only (0x7D = 125 -> 0 min)
+        let td7 = TimeDate::from_pdu(&[40, 30, 14, 12, 100, 41, 0x7D]);
+        assert_eq!(td7.local_minute_offset, Some(0));
+        assert_eq!(td7.local_hour_offset, None);
+
+        // 8-byte PDU with both offsets (+1h, +30m)
+        let td8 = TimeDate {
+            year: 2026,
+            month: 12,
+            day: 26,
+            hour: 11,
+            minute: 15,
+            second: 30,
+            local_minute_offset: Some(30),
+            local_hour_offset: Some(1),
+        };
+        assert_eq!(TimeDate::from_pdu(&td8.to_pdu()), td8);
+
+        // Year clamping below 1985 and above 2235 must not underflow/wrap
+        let early = TimeDate {
+            year: 1900,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            local_minute_offset: None,
+            local_hour_offset: None,
+        };
+        assert_eq!(TimeDate::from_pdu(&early.to_pdu()).year, 1985);
+
+        let late = TimeDate {
+            year: 3000,
+            ..early
+        };
+        assert_eq!(TimeDate::from_pdu(&late.to_pdu()).year, 2235);
+    }
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn time_date_chrono_roundtrip() {
+        let td = TimeDate {
+            year: 2026,
+            month: 12,
+            day: 26,
+            hour: 11,
+            minute: 14,
+            second: 45,
+            local_minute_offset: None,
+            local_hour_offset: None,
+        };
+        let dt = td
+            .as_date_time()
+            .single()
+            .expect("valid UTC date/time should convert");
+        assert_eq!(TimeDate::from_date_time(&dt), td);
+    }
+
+    #[test]
+    fn vehicle_distance_roundtrip_and_na() {
+        let msg = VehicleDistanceMessage {
+            trip_distance: Some(1_250),
+            total_vehicle_distance: Some(450_000),
+        };
+        let decoded = VehicleDistanceMessage::from_pdu(&msg.to_pdu());
+        assert_eq!(decoded.trip_distance, Some(1_250));
+        assert_eq!(decoded.total_vehicle_distance, Some(450_000));
+
+        let na = VehicleDistanceMessage::from_pdu(&[0xFF; 8]);
+        assert_eq!(na.trip_distance, None);
+        assert_eq!(na.total_vehicle_distance, None);
+    }
+
+    #[test]
+    fn ecu_history_roundtrip_and_na() {
+        let msg = ECUHistoryMessage {
+            total_ecu_distance: Some(850_000),
+            total_ecu_run_time: Some(12_345),
+        };
+        let decoded = ECUHistoryMessage::from_pdu(&msg.to_pdu());
+        assert_eq!(decoded.total_ecu_distance, Some(850_000));
+        assert_eq!(decoded.total_ecu_run_time, Some(12_345));
+
+        let na = ECUHistoryMessage::from_pdu(&[0xFF; 8]);
+        assert_eq!(na.total_ecu_distance, None);
+        assert_eq!(na.total_ecu_run_time, None);
+    }
+
+    #[test]
+    fn high_resolution_vehicle_distance_large_roundtrip() {
+        // Test > u32::MAX meters (5 billion meters = 5,000,000 km)
+        let msg = HighResolutionVehicleDistanceMessage {
+            total_vehicle_distance_m: Some(5_000_000_000),
+            trip_distance_m: Some(125_000),
+        };
+        let decoded = HighResolutionVehicleDistanceMessage::from_pdu(&msg.to_pdu());
+        assert_eq!(decoded.total_vehicle_distance_m, Some(5_000_000_000));
+        assert_eq!(decoded.trip_distance_m, Some(125_000));
+
+        let na = HighResolutionVehicleDistanceMessage::from_pdu(&[0xFF; 8]);
+        assert_eq!(na.total_vehicle_distance_m, None);
+        assert_eq!(na.trip_distance_m, None);
+    }
+
+    #[test]
+    fn tachograph_full_roundtrip_and_enum_states() {
+        let msg = TachographMessage {
+            driver1_working_state: Some(DriverWorkingState::Drive),
+            driver2_working_state: Some(DriverWorkingState::RestSleeping),
+            vehicle_motion: Some(true),
+            driver1_time_states: Some(DriverTimeRelatedStates::Limit1_15minBefore4_5h),
+            driver1_card_present: Some(true),
+            vehicle_overspeed: Some(false),
+            driver2_time_states: Some(DriverTimeRelatedStates::NormalNoLimits),
+            driver2_card_present: Some(false),
+            system_event: Some(false),
+            handling_information: Some(true),
+            tachograph_performance: Some(false),
+            direction_indicator: Some(true),
+            tachograph_output_shaft_speed: Some(1_500),
+            tachograph_vehicle_speed: Some(85),
+        };
+        let pdu = msg.to_pdu();
+        // Byte 3 bits 6..7 reserved must be 11
+        assert_eq!(pdu[2] & 0xC0, 0xC0);
+
+        let decoded = TachographMessage::from_pdu(&pdu);
+        assert_eq!(
+            decoded.driver1_working_state,
+            Some(DriverWorkingState::Drive)
+        );
+        assert_eq!(
+            decoded.driver2_working_state,
+            Some(DriverWorkingState::RestSleeping)
+        );
+        assert_eq!(decoded.vehicle_motion, Some(true));
+        assert_eq!(
+            decoded.driver1_time_states,
+            Some(DriverTimeRelatedStates::Limit1_15minBefore4_5h)
+        );
+        assert_eq!(decoded.driver1_card_present, Some(true));
+        assert_eq!(decoded.vehicle_overspeed, Some(false));
+        assert_eq!(
+            decoded.driver2_time_states,
+            Some(DriverTimeRelatedStates::NormalNoLimits)
+        );
+        assert_eq!(decoded.driver2_card_present, Some(false));
+        assert_eq!(decoded.system_event, Some(false));
+        assert_eq!(decoded.handling_information, Some(true));
+        assert_eq!(decoded.tachograph_performance, Some(false));
+        assert_eq!(decoded.direction_indicator, Some(true));
+        assert_eq!(decoded.tachograph_output_shaft_speed, Some(1_500));
+        assert_eq!(decoded.tachograph_vehicle_speed, Some(85));
+
+        // Reserved / error / N/A enum values decode to None
+        assert_eq!(DriverWorkingState::from_value(0b100), None);
+        assert_eq!(DriverWorkingState::from_value(0b110), None);
+        assert_eq!(DriverWorkingState::from_value(0b111), None);
+        assert_eq!(DriverTimeRelatedStates::from_value(0b0111), None);
+        assert_eq!(DriverTimeRelatedStates::from_value(0b1110), None);
+        assert_eq!(DriverTimeRelatedStates::from_value(0b1111), None);
+    }
+
+    #[test]
+    fn cab_illumination_and_tank_info_roundtrip() {
+        let cab = CabIlluminationMessage {
+            illumination_brightness_percent: Some(80),
+        };
+        let cab_pdu = cab.to_pdu();
+        assert_eq!(&cab_pdu[1..], &[0xFF; 7]);
+        assert_eq!(
+            CabIlluminationMessage::from_pdu(&cab_pdu).illumination_brightness_percent,
+            Some(80)
+        );
+        assert_eq!(
+            CabIlluminationMessage::from_pdu(&[0xFF]).illumination_brightness_percent,
+            None
+        );
+
+        let tank = TankInformation1Message {
+            catalyst_tank_level: Some(64),
+        };
+        let tank_pdu = tank.to_pdu();
+        assert_eq!(&tank_pdu[1..], &[0xFF; 7]);
+        assert_eq!(
+            TankInformation1Message::from_pdu(&tank_pdu).catalyst_tank_level,
+            Some(64)
+        );
+        assert_eq!(
+            TankInformation1Message::from_pdu(&[0xFF]).catalyst_tank_level,
+            None
+        );
+    }
+
+    #[test]
+    fn pto_and_shutdown_roundtrip_with_reserved_bits() {
+        let pto = PowerTakeoffInformationMessage {
+            power_takeoff_oil_temperature: Some(150), // > 127 C
+            power_takeoff_speed: Some(1_000),
+            power_takeoff_set_speed: Some(1_200),
+            pto_enable_switch: Some(true),
+            remote_pto_preprogrammed_speed_control_switch: Some(false),
+            remote_pto_variable_speed_control_switch: Some(true),
+            pto_set_switch: Some(false),
+            pto_coast_decelerate_switch: Some(false),
+            pto_resume_switch: Some(true),
+            pto_accelerate_switch: Some(false),
+        };
+        let pto_pdu = pto.to_pdu();
+        assert_eq!(pto_pdu[5] & 0xC0, 0xC0);
+        let pto_dec = PowerTakeoffInformationMessage::from_pdu(&pto_pdu);
+        assert_eq!(pto_dec.power_takeoff_oil_temperature, Some(150));
+        assert_eq!(pto_dec.power_takeoff_speed, Some(1_000));
+        assert_eq!(pto_dec.power_takeoff_set_speed, Some(1_200));
+        assert_eq!(pto_dec.pto_enable_switch, Some(true));
+        assert_eq!(pto_dec.pto_resume_switch, Some(true));
+
+        let sd = ShutdownMessage {
+            idle_shutdown_has_shutdown_engine: Some(true),
+            idle_shutdown_driver_alert_mode: Some(false),
+            idle_shutdown_timer_override: Some(true),
+            idle_shutdown_timer_state: Some(false),
+            idle_shutdown_timer_function: Some(true),
+            ac_high_pressure_fan_switch: Some(false),
+            refrigerant_low_pressure_switch: Some(true),
+            refrigerant_high_pressure_switch: Some(false),
+            wait_to_start_lamp: Some(true),
+            engine_protection_system_has_shutdown_engine: Some(false),
+            engine_protection_system_approaching_shutdown: Some(true),
+            engine_protection_system_timer_override: Some(false),
+            engine_protection_system_timer_state: Some(true),
+            engine_protection_system_configuration: Some(false),
+        };
+        let sd_pdu = sd.to_pdu();
+        // Verify all reserved bits are set to 1
+        assert_eq!(sd_pdu[1] & 0x3F, 0x3F);
+        assert_eq!(sd_pdu[2] & 0xC0, 0xC0);
+        assert_eq!(sd_pdu[3] & 0xFC, 0xFC);
+        assert_eq!(sd_pdu[5] & 0x3F, 0x3F);
+        let sd_dec = ShutdownMessage::from_pdu(&sd_pdu);
+        assert_eq!(sd_dec.idle_shutdown_has_shutdown_engine, Some(true));
+        assert_eq!(sd_dec.idle_shutdown_timer_function, Some(true));
+        assert_eq!(sd_dec.wait_to_start_lamp, Some(true));
+        assert_eq!(sd_dec.engine_protection_system_configuration, Some(false));
+    }
+
+    #[test]
+    fn high_range_pressures_and_temperatures_roundtrip() {
+        // High pressures (> 255 kPa) and positive crankcase pressure (> +6 kPa)
+        let eflp1 = EngineFluidLevelPressure1Message {
+            fuel_delivery_pressure: Some(720),
+            extended_crankcase_blow_by_pressure: Some(10),
+            engine_oil_level: Some(80),
+            engine_oil_pressure: Some(480),
+            crankcase_pressure: Some(120),
+            coolant_pressure: Some(340),
+            coolant_level: Some(92),
+        };
+        let eflp1_dec = EngineFluidLevelPressure1Message::from_pdu(&eflp1.to_pdu());
+        assert_eq!(eflp1_dec.fuel_delivery_pressure, Some(720));
+        assert_eq!(eflp1_dec.engine_oil_pressure, Some(480));
+        assert_eq!(eflp1_dec.crankcase_pressure, Some(120));
+        assert_eq!(eflp1_dec.coolant_pressure, Some(340));
+
+        // High temperatures (> 127 C for 1-byte and > 751 C for 2-byte)
+        let et1 = EngineTemperature1Message {
+            engine_coolant_temperature: Some(145),
+            fuel_temperature: Some(135),
+            engine_oil_temperature: Some(900),
+            turbo_oil_temperature: Some(1_100),
+            engine_intercooler_temperature: Some(160),
+            engine_intercooler_thermostat_opening: Some(50),
+        };
+        let et1_dec = EngineTemperature1Message::from_pdu(&et1.to_pdu());
+        assert_eq!(et1_dec.engine_coolant_temperature, Some(145));
+        assert_eq!(et1_dec.fuel_temperature, Some(135));
+        assert_eq!(et1_dec.engine_oil_temperature, Some(900));
+        assert_eq!(et1_dec.turbo_oil_temperature, Some(1_100));
+        assert_eq!(et1_dec.engine_intercooler_temperature, Some(160));
+
+        // Inlet/Exhaust with high exhaust temp (950 C), >255 kPa boost, and bytes 0 & 7
+        let ic1 = InletExhaustConditions1Message {
+            particulate_trap_inlet_pressure: Some(100),
+            boost_pressure: Some(380),
+            intake_manifold_temperature: Some(140),
+            air_inlet_pressure: Some(320),
+            air_filter_differential_pressure: Some(5),
+            exhaust_gas_temperature: Some(950),
+            coolant_filter_differential_pressure: Some(45),
+        };
+        let ic1_dec = InletExhaustConditions1Message::from_pdu(&ic1.to_pdu());
+        assert_eq!(ic1_dec.particulate_trap_inlet_pressure, Some(100));
+        assert_eq!(ic1_dec.boost_pressure, Some(380));
+        assert_eq!(ic1_dec.intake_manifold_temperature, Some(140));
+        assert_eq!(ic1_dec.air_inlet_pressure, Some(320));
+        assert_eq!(ic1_dec.exhaust_gas_temperature, Some(950));
+        assert_eq!(ic1_dec.coolant_filter_differential_pressure, Some(45));
+    }
+
+    #[test]
+    #[should_panic(expected = "TimeDate::from_pdu requires at least 6 bytes")]
+    fn time_date_short_pdu_panics() {
+        let _ = TimeDate::from_pdu(&[0; 5]);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ElectronicEngineController1Message::from_pdu requires at least 7 bytes"
+    )]
+    fn eec1_short_pdu_panics() {
+        let _ = ElectronicEngineController1Message::from_pdu(&[0; 6]);
+    }
+
+    #[test]
+    #[should_panic(expected = "InletExhaustConditions1Message::from_pdu requires at least 8 bytes")]
+    fn ic1_short_pdu_panics() {
+        let _ = InletExhaustConditions1Message::from_pdu(&[0; 7]);
+    }
+
+    #[test]
+    #[should_panic(expected = "CabIlluminationMessage::from_pdu requires at least 1 byte")]
+    fn cab_illumination_empty_pdu_panics() {
+        let _ = CabIlluminationMessage::from_pdu(&[]);
+    }
 }

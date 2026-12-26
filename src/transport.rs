@@ -492,4 +492,119 @@ mod tests {
         assert!(!transport.is_complete());
         assert_eq!(transport.pgn(), PGN::DiagnosticMessage1);
     }
+
+    #[test]
+    fn test_connection_management_try_from() {
+        assert_eq!(
+            ConnectionManagement::try_from(0x10),
+            Ok(ConnectionManagement::RequestToSend)
+        );
+        assert_eq!(
+            ConnectionManagement::try_from(0x11),
+            Ok(ConnectionManagement::ClearToSend)
+        );
+        assert_eq!(
+            ConnectionManagement::try_from(0x13),
+            Ok(ConnectionManagement::EndOfMessageAcknowledgment)
+        );
+        assert_eq!(
+            ConnectionManagement::try_from(0x20),
+            Ok(ConnectionManagement::BroadcastAnnounceMessage)
+        );
+        assert_eq!(
+            ConnectionManagement::try_from(0xFF),
+            Ok(ConnectionManagement::Abort)
+        );
+        assert_eq!(ConnectionManagement::try_from(0x00), Err(0x00));
+        assert_eq!(ConnectionManagement::try_from(0x12), Err(0x12));
+    }
+
+    #[test]
+    fn test_full_max_size_bam_tx_rx_roundtrip() {
+        // 1785 bytes = 255 DT packets + 1 CM packet (maximum SAE J1939 BAM payload)
+        let mut payload = [0u8; DATA_MAX_LENGTH];
+        for (i, byte) in payload.iter_mut().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                *byte = (i.wrapping_mul(37) ^ 0xA5) as u8;
+            }
+        }
+
+        let mut tx = BroadcastTransport::new(0x17, PGN::DiagnosticMessage1).with_data(&payload);
+        assert_eq!(tx.sa(), 0x17);
+        assert_eq!(tx.pgn(), PGN::DiagnosticMessage1);
+        assert_eq!(tx.packet_count(), 255);
+        assert!(tx.is_complete());
+
+        let mut rx = BroadcastTransport::new(0x17, PGN::Request);
+        // 1 CM frame + 255 DT frames
+        for _ in 0..=255 {
+            let frame = tx.next_frame();
+            rx.from_frame(&frame);
+        }
+
+        assert!(rx.is_complete());
+        assert_eq!(rx.pgn(), PGN::DiagnosticMessage1);
+        assert_eq!(rx.len(), DATA_MAX_LENGTH);
+        assert_eq!(rx.data(), &payload[..]);
+
+        // Extra next_frame() past the end must safely return a padding frame without panic/overflow
+        let extra = tx.next_frame();
+        assert_eq!(extra.id().pgn(), PGN::TransportProtocolDataTransfer);
+        assert_eq!(extra.pdu(), &[PDU_NOT_AVAILABLE; 8]);
+    }
+
+    #[test]
+    fn test_malformed_and_non_bam_frames_ignored() {
+        let mut rx = BroadcastTransport::new(0x01, PGN::Request);
+
+        // Short CM frame (< 8 bytes)
+        rx.from_frame(
+            &FrameBuilder::new(Id::new(0x1CEC_FF01))
+                .copy_from_slice(&[0x20, 0x09, 0x00])
+                .build(),
+        );
+        assert_eq!(rx.packet_count(), 0);
+
+        // Non-BAM CM frame (RTS 0x10)
+        rx.from_frame(
+            &FrameBuilder::new(Id::new(0x1CEC_FF01))
+                .copy_from_slice(&[0x10, 0x09, 0x00, 0x02, 0xFF, 0x00, 0xEE, 0x00])
+                .build(),
+        );
+        assert_eq!(rx.packet_count(), 0);
+
+        // Peer-to-peer BAM (DA != 0xFF)
+        rx.from_frame(
+            &FrameBuilder::new(Id::new(0x1CEC_2001))
+                .copy_from_slice(&[0x20, 0x09, 0x00, 0x02, 0xFF, 0x00, 0xEE, 0x00])
+                .build(),
+        );
+        assert_eq!(rx.packet_count(), 0);
+
+        // Valid BAM announcing 9 bytes (2 packets)
+        rx.from_frame(
+            &FrameBuilder::new(Id::new(0x1CEC_FF01))
+                .copy_from_slice(&[0x20, 0x09, 0x00, 0x02, 0xFF, 0x00, 0xEE, 0x00])
+                .build(),
+        );
+        assert_eq!(rx.packet_count(), 2);
+
+        // Short DT frame (< 2 bytes)
+        rx.from_frame(
+            &FrameBuilder::new(Id::new(0x1CEB_FF01))
+                .copy_from_slice(&[0x01])
+                .build(),
+        );
+        assert_eq!(rx.len(), 0);
+
+        // Sequence number exceeding announced packet count (3 > 2)
+        rx.from_frame(
+            &FrameBuilder::new(Id::new(0x1CEB_FF01))
+                .copy_from_slice(&[0x03, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00])
+                .build(),
+        );
+        assert_eq!(rx.len(), 0);
+        assert!(!rx.is_complete());
+    }
 }

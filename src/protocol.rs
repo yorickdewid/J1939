@@ -150,4 +150,38 @@ mod tests {
         assert_eq!(&rx.data()[..8], &name.to_bytes());
         assert_eq!(rx.data()[8], 0x42);
     }
+
+    #[test]
+    fn request_dp1_and_padded_pdu() {
+        let pgn = PGN::Other(126_720);
+        let frame = request(0x10, 0x20, pgn);
+        assert_eq!(request_from_pdu(frame.pdu()), pgn);
+
+        // Trailing padding bytes should be ignored
+        let mut padded = [PDU_NOT_AVAILABLE; 8];
+        padded[..3].copy_from_slice(&pgn.to_le_bytes());
+        assert_eq!(request_from_pdu(&padded), pgn);
+    }
+
+    #[test]
+    fn acknowledgement_all_control_types() {
+        for ack_type in [
+            AcknowledgmentType::Positive,
+            AcknowledgmentType::Negative,
+            AcknowledgmentType::AccessDenied,
+            AcknowledgmentType::Busy,
+        ] {
+            let frame = acknowledgement(0x00, ack_type, 0xF9, PGN::VehicleIdentification);
+            let parsed = AcknowledgmentMessage::from_pdu(frame.pdu());
+            assert_eq!(parsed.control_byte, Some(ack_type));
+            assert_eq!(parsed.address_acknowledged, 0xF9);
+            assert_eq!(parsed.pgn, PGN::VehicleIdentification);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "request_from_pdu requires at least 3 bytes")]
+    fn request_from_pdu_short_panics() {
+        let _ = request_from_pdu(&[0x00, 0xEE]);
+    }
 }

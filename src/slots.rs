@@ -835,4 +835,137 @@ mod tests {
         let decoded = time::dec(encoded);
         assert_eq!(decoded, Some(123_456));
     }
+
+    #[test]
+    fn bool_slot_all_states() {
+        assert_eq!(bool_from_value(0b00), Some(false));
+        assert_eq!(bool_from_value(0b01), Some(true));
+        assert_eq!(bool_from_value(0b10), None); // Error
+        assert_eq!(bool_from_value(0b11), None); // Not available
+        // Upper bits must be masked off
+        assert_eq!(bool_from_value(0xFC), Some(false));
+        assert_eq!(bool_from_value(0xFD), Some(true));
+
+        assert_eq!(bool_to_value(Some(false)), 0b00);
+        assert_eq!(bool_to_value(Some(true)), 0b01);
+        assert_eq!(bool_to_value(None), 0b11);
+    }
+
+    #[test]
+    fn all_slots_not_available_roundtrip() {
+        assert_eq!(source_address::dec(0xFF), None);
+        assert_eq!(source_address::enc(None), 0xFF);
+        assert_eq!(count::dec(0xFF), None);
+        assert_eq!(count::enc(None), 0xFF);
+        assert_eq!(rotational_velocity::dec([0xFF; 2]), None);
+        assert_eq!(rotational_velocity::enc(None), [0xFF; 2]);
+        assert_eq!(temperature::dec([0xFF; 2]), None);
+        assert_eq!(temperature::enc(None), [0xFF; 2]);
+        assert_eq!(temperature2::dec(0xFF), None);
+        assert_eq!(temperature2::enc(None), 0xFF);
+        assert_eq!(electrical_current::dec(0xFF), None);
+        assert_eq!(electrical_current::enc(None), 0xFF);
+        assert_eq!(electrical_current2::dec(0xFF), None);
+        assert_eq!(electrical_current2::enc(None), 0xFF);
+        assert_eq!(electrical_voltage::dec([0xFF; 2]), None);
+        assert_eq!(electrical_voltage::enc(None), [0xFF; 2]);
+        assert_eq!(position_level::dec(0xFF), None);
+        assert_eq!(position_level::enc(None), 0xFF);
+        assert_eq!(position_level2::dec(0xFF), None);
+        assert_eq!(position_level2::enc(None), 0xFF);
+        assert_eq!(position_level3::dec(0xFF), None);
+        assert_eq!(position_level3::enc(None), 0xFF);
+        assert_eq!(pressure::dec(0xFF), None);
+        assert_eq!(pressure::enc(None), 0xFF);
+        assert_eq!(pressure2::dec(0xFF), None);
+        assert_eq!(pressure2::enc(None), 0xFF);
+        assert_eq!(pressure3::dec(0xFF), None);
+        assert_eq!(pressure3::enc(None), 0xFF);
+        assert_eq!(pressure4::dec([0xFF; 2]), None);
+        assert_eq!(pressure4::enc(None), [0xFF; 2]);
+        assert_eq!(pressure5::dec([0xFF; 2]), None);
+        assert_eq!(pressure5::enc(None), [0xFF; 2]);
+        assert_eq!(pressure6::dec(0xFF), None);
+        assert_eq!(pressure6::enc(None), 0xFF);
+        assert_eq!(liquid_fuel_usage::dec([0xFF; 4]), None);
+        assert_eq!(liquid_fuel_usage::enc(None), [0xFF; 4]);
+        assert_eq!(distance5m::dec([0xFF; 4]), None);
+        assert_eq!(distance5m::enc(None), [0xFF; 4]);
+        assert_eq!(distance::dec([0xFF; 4]), None);
+        assert_eq!(distance::enc(None), [0xFF; 4]);
+        assert_eq!(velocity_linear2::dec([0xFF; 2]), None);
+        assert_eq!(velocity_linear2::enc(None), [0xFF; 2]);
+        assert_eq!(time::dec([0xFF; 4]), None);
+        assert_eq!(time::enc(None), [0xFF; 4]);
+        assert_eq!(minute_offset::dec(0xFF), None);
+        assert_eq!(minute_offset::enc(None), 0xFF);
+        assert_eq!(hour_offset::dec(0xFF), None);
+        assert_eq!(hour_offset::enc(None), 0xFF);
+        assert_eq!(id::dec(0xFF), None);
+        assert_eq!(id::enc(None), 0xFF);
+    }
+
+    #[test]
+    fn remaining_slots_roundtrip_and_boundaries() {
+        assert_eq!(
+            source_address::dec(source_address::enc(Some(0x28))),
+            Some(0x28)
+        );
+        assert_eq!(
+            electrical_current::dec(electrical_current::enc(Some(-125))),
+            Some(-125)
+        );
+        assert_eq!(
+            electrical_current::dec(electrical_current::enc(Some(125))),
+            Some(125)
+        );
+        assert_eq!(
+            electrical_current2::dec(electrical_current2::enc(Some(250))),
+            Some(250)
+        );
+        assert_eq!(
+            electrical_voltage::dec(electrical_voltage::enc(Some(24))),
+            Some(24)
+        );
+        assert_eq!(
+            electrical_voltage::dec(electrical_voltage::enc(Some(3212))),
+            Some(3212)
+        );
+        assert_eq!(
+            position_level3::dec(position_level3::enc(Some(125))),
+            Some(125)
+        );
+        assert_eq!(pressure5::dec(pressure5::enc(Some(250))), Some(250));
+        assert_eq!(
+            velocity_linear2::dec(velocity_linear2::enc(Some(0))),
+            Some(0)
+        );
+        assert_eq!(
+            velocity_linear2::dec(velocity_linear2::enc(Some(120))),
+            Some(120)
+        );
+        assert_eq!(
+            velocity_linear2::dec(velocity_linear2::enc(Some(250))),
+            Some(250)
+        );
+        assert_eq!(minute_offset::dec(minute_offset::enc(Some(-60))), Some(-60));
+        assert_eq!(minute_offset::dec(minute_offset::enc(Some(60))), Some(60));
+        assert_eq!(hour_offset::dec(hour_offset::enc(Some(-12))), Some(-12));
+        assert_eq!(hour_offset::dec(hour_offset::enc(Some(14))), Some(14));
+        assert_eq!(id::dec(id::enc(Some(250))), Some(250));
+    }
+
+    #[test]
+    fn slots_clamp_out_of_range_inputs_on_encode() {
+        // Out-of-spec values must clamp cleanly rather than wrapping around
+        assert_eq!(temperature2::enc(Some(-100)), 0);
+        assert_eq!(temperature2::enc(Some(500)), 250);
+        assert_eq!(temperature::enc(Some(-500)), 0u16.to_le_bytes());
+        assert_eq!(pressure::enc(Some(5000)), 250);
+        assert_eq!(pressure3::enc(Some(5000)), 250);
+        assert_eq!(pressure6::enc(Some(250)), 250);
+        assert_eq!(position_level2::enc(Some(-128)), 0);
+        assert_eq!(position_level2::enc(Some(127)), 250);
+        assert_eq!(count::enc(Some(255)), 250);
+    }
 }

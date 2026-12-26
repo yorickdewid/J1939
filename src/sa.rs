@@ -461,3 +461,30 @@ impl From<SourceAddress> for u8 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_address_exhaustive_roundtrip() {
+        for raw in 0u8..=255 {
+            let sa = SourceAddress::from(raw);
+            let back: u8 = sa.into();
+            assert_eq!(back, raw, "roundtrip mismatch for SA {raw:#04X}");
+        }
+    }
+
+    #[test]
+    fn source_address_special_and_range_boundaries() {
+        assert_eq!(SourceAddress::from(0x00), SourceAddress::Engine1);
+        assert_eq!(SourceAddress::from(0x61), SourceAddress::FuelCellSystem);
+        assert_eq!(SourceAddress::from(0x62), SourceAddress::SAEReserved(0x62));
+        assert_eq!(SourceAddress::from(0x7F), SourceAddress::SAEReserved(0x7F));
+        assert_eq!(SourceAddress::from(0x80), SourceAddress::Dynamic(0x80));
+        assert_eq!(SourceAddress::from(0xF7), SourceAddress::Dynamic(0xF7));
+        assert_eq!(SourceAddress::from(0xF8), SourceAddress::FileServerPrinter);
+        assert_eq!(SourceAddress::from(0xFE), SourceAddress::Null);
+        assert_eq!(SourceAddress::from(0xFF), SourceAddress::Global);
+    }
+}
