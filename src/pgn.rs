@@ -37,6 +37,8 @@ pub enum PGN {
     ProprietarilyConfigurableMessage15,
     /// PCM16 - Proprietarily Configurable Message 16.
     ProprietarilyConfigurableMessage16,
+    /// CL - Cab Illumination Message.
+    CabIlluminationMessage,
     /// XFER - Transfer.
     Transfer,
     /// EEC2 - Electronic Engine Controller 2.
@@ -207,6 +209,7 @@ impl From<u32> for PGN {
             49_152 => PGN::ProprietarilyConfigurableMessage16,
             51_456 => PGN::Request2,
             51_712 => PGN::Transfer,
+            53_248 => PGN::CabIlluminationMessage,
             56_832 => PGN::Reset,
             59_392 => PGN::AcknowledgmentMessage,
             59_904 => PGN::Request,
@@ -293,6 +296,7 @@ impl From<PGN> for u32 {
             PGN::ProprietarilyConfigurableMessage16 => 49_152,
             PGN::Request2 => 51_456,
             PGN::Transfer => 51_712,
+            PGN::CabIlluminationMessage => 53_248,
             PGN::Reset => 56_832,
             PGN::AcknowledgmentMessage => 59_392,
             PGN::Request => 59_904,

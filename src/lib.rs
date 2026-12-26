@@ -76,6 +76,15 @@ impl Id {
         (self.0 >> 26) as u8
     }
 
+    /// Extended data page (EDP)
+    ///
+    /// Returns the extended data page bit of the frame ID.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn extended_data_page(&self) -> u8 {
+        ((self.0 >> 25) & 0x1) as u8
+    }
+
     /// Data page (DP)
     ///
     /// Returns the data page bit of the frame ID.
@@ -95,12 +104,13 @@ impl Id {
 
     /// Parameter Group Number
     ///
-    /// Returns the raw parameter group number of the frame ID.
+    /// Returns the raw 18-bit parameter group number of the frame ID, including the
+    /// Extended Data Page (EDP) and Data Page (DP) bits.
     #[must_use]
     pub fn pgn_raw(&self) -> u32 {
         match self.pdu_format() {
-            PDUFormat::PDU1(_) => (self.0 >> 8) & 0xff00,
-            PDUFormat::PDU2(_) => (self.0 >> 8) & 0xffff,
+            PDUFormat::PDU1(_) => (self.0 >> 8) & 0x3_ff00,
+            PDUFormat::PDU2(_) => (self.0 >> 8) & 0x3_ffff,
         }
     }
 
@@ -249,11 +259,11 @@ impl IdBuilder {
     /// Build frame ID.
     #[must_use]
     pub fn build(self) -> Id {
-        let mut id =
-            u32::from(self.priority) << 26 | self.pgn << 8 | u32::from(self.source_address);
+        let pgn = self.pgn & 0x3_ffff;
+        let mut id = u32::from(self.priority) << 26 | pgn << 8 | u32::from(self.source_address);
 
         if let PDUFormat::PDU1(_) = Id::new(id).pdu_format() {
-            id |= u32::from(self.destination_address) << 8;
+            id = (id & !0x0000_ff00) | (u32::from(self.destination_address) << 8);
         }
 
         Id::new(id)
@@ -498,8 +508,9 @@ mod tests {
 
         assert_eq!(id.as_raw(), 0x0DFE_6CEE);
         assert_eq!(id.priority(), 3);
+        assert_eq!(id.extended_data_page(), 0);
         assert_eq!(id.data_page(), 1);
-        assert_eq!(id.pgn_raw(), 65132);
+        assert_eq!(id.pgn_raw(), 130_668);
         assert_eq!(id.pdu_format(), PDUFormat::PDU2(254));
         assert!(id.is_broadcast());
         assert_eq!(id.pdu_specific(), 108);
@@ -555,6 +566,36 @@ mod tests {
         let id = IdBuilder::from_pgn(PGN::Other(126_720)).sa(234).build();
 
         assert_eq!(id, Id::new(0x19EF_00EA));
+        assert_eq!(id.data_page(), 1);
+        assert_eq!(id.extended_data_page(), 0);
+        assert_eq!(id.pgn_raw(), 126_720);
+        assert_eq!(id.pgn(), PGN::Other(126_720));
+    }
+
+    #[test]
+    fn id_edp_roundtrip() {
+        let pgn = 0x2_F004;
+        let id = IdBuilder::from_pgn(PGN::Other(pgn))
+            .priority(3)
+            .sa(0x10)
+            .build();
+
+        assert_eq!(id.extended_data_page(), 1);
+        assert_eq!(id.data_page(), 0);
+        assert_eq!(id.pgn_raw(), pgn);
+        assert_eq!(id.pgn(), PGN::Other(pgn));
+    }
+
+    #[test]
+    fn id_builder_pdu1_replaces_stray_ps() {
+        let id = IdBuilder::from_pgn(PGN::Other(0xEA55))
+            .da(0x20)
+            .sa(0x10)
+            .build();
+
+        assert_eq!(id.destination_address(), Some(0x20));
+        assert_eq!(id.pgn(), PGN::Request);
+        assert_eq!(id.as_raw(), 0x18EA_2010);
     }
 
     #[test]

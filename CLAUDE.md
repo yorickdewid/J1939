@@ -33,7 +33,6 @@ cargo fmt
 - Rust 1.85.0 or later
 - The crate uses edition 2024
 - Default feature: `chrono` (for date/time conversions)
-- Optional features: `std`, `alloc`
 
 ## Architecture
 
@@ -43,6 +42,7 @@ The crate is organized around the J1939 frame structure:
 
 **Frame ID (`Id`)**: 29-bit CAN identifier containing:
 - Priority (bits 26-28): 0-7, where 0 is highest
+- Extended Data Page (bit 25)
 - Data Page (bit 24)
 - PDU Format (bits 16-23): determines PDU1 vs PDU2 format
 - PDU Specific (bits 8-15): DA for PDU1, GE for PDU2
@@ -84,7 +84,7 @@ The `Id` type automatically handles the distinction when extracting fields.
 - **`pgn.rs`**: Parameter Group Number (PGN) enum with all standard PGNs
 - **`protocol.rs`**: Helper functions for common J1939 messages (request, address_claimed, acknowledgement, commanded_address)
 - **`transport.rs`**: Transport protocol for multi-frame messages (`BroadcastTransport`)
-- **`spn.rs`**: Suspect Parameter Numbers - data structures for specific PGN payloads (TimeDate, ElectronicEngineController1, etc.)
+- **`spn.rs`**: Suspect Parameter Numbers - data structures for specific PGN payloads (`TimeDate`, `ElectronicEngineController1Message`, etc.)
 - **`diagnostic.rs`**: Diagnostic message structures (DM1, DM2, etc.)
 - **`name.rs`**: NAME field structure for address claiming
 - **`sa.rs`**: Source address definitions
@@ -122,12 +122,12 @@ Tests are inline with `#[cfg(test)]` blocks in each module. Test coverage includ
 Use the `protocol` module helpers for common message types rather than manually constructing frames:
 - `protocol::request(da, sa, pgn)` - Request a PGN
 - `protocol::address_claimed(sa, name)` - Claim an address
-- `protocol::acknowledgement(sa, pgn)` - Acknowledge a message
+- `protocol::acknowledgement(sa, ack_type, address_acknowledged, pgn)` - Acknowledge a message
 
 ### Working with SPNs
 Use predefined structures in `spn.rs` when available:
 - These provide `from_pdu()` and `to_pdu()` methods
-- Example: `TimeDate`, `ElectronicEngineController1`
+- Example: `TimeDate`, `ElectronicEngineController1Message`
 
 ### Handling Unknown PGNs
 The `PGN` enum has variants for undefined PGNs:
