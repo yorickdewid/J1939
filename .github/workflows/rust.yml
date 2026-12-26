@@ -38,3 +38,25 @@ jobs:
       env:
         RUSTDOCFLAGS: -D warnings
       run: cargo doc --no-deps --all-features
+
+  embedded:
+    name: Embedded (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - thumbv6m-none-eabi
+          - thumbv7em-none-eabihf
+          - riscv32imc-unknown-none-elf
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install target
+      run: rustup target add ${{ matrix.target }}
+
+    - name: Check no_std build
+      run: cargo check --no-default-features --lib --target ${{ matrix.target }}
+
