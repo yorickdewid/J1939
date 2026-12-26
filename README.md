@@ -21,7 +21,7 @@ let frame = j1939::FrameBuilder::new(id)
     .build();
 ```
 
-**Note** that this just an example and not the actual '_address claimed_' frame as specified by the SAE J1939 standard.
+**Note** that this is just an example and not the actual '_address claimed_' frame as specified by the SAE J1939 standard.
 
 Some common PGNs have defined data structures. For example the Time/Date PGN is fully implemented.
 
@@ -52,7 +52,7 @@ let frame = j1939::FrameBuilder::new(id)
 $ cargo run --example j1939decode 0x0CB34A29
 ```
 
-This runs a J1939 ID decoder on the ID '0x0CB34A29'. Each of the J1939 aid properties can be accessed with this crate.
+This runs a J1939 ID decoder on the ID '0x0CB34A29'. Each of the J1939 ID properties can be accessed with this crate.
 
 ```sh
 $ cargo run --example j1939decode 0x18FEE6EE#243412024029837D
@@ -83,3 +83,5 @@ any other feedback to the [issue tracker][issues].
 J1939 is distributed under the terms of GPL-3.0.
 
 See [LICENSE](LICENSE) for details.
+
+[issues]: https://github.com/yorickdewid/J1939/issues

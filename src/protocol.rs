@@ -1,5 +1,5 @@
 use crate::{
-    transport::BroadcastTransport, Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN,
+    Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN, transport::BroadcastTransport,
 };
 
 /// Create PGN request frame.
@@ -20,7 +20,11 @@ pub fn request(da: u8, sa: u8, pgn: PGN) -> Frame {
 /// Panics if `pdu` has fewer than 3 bytes.
 #[must_use]
 pub fn request_from_pdu(pdu: &[u8]) -> PGN {
-    assert!(pdu.len() >= 3, "request_from_pdu requires at least 3 bytes, got {}", pdu.len());
+    assert!(
+        pdu.len() >= 3,
+        "request_from_pdu requires at least 3 bytes, got {}",
+        pdu.len()
+    );
     PGN::from_le_bytes([pdu[0], pdu[1], pdu[2]])
 }
 

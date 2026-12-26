@@ -1,4 +1,4 @@
-use crate::{slots, PDU_NOT_AVAILABLE};
+use crate::{PDU_NOT_AVAILABLE, slots};
 
 //
 // Time/Date
@@ -25,14 +25,18 @@ pub struct TimeDate {
 
 impl TimeDate {
     /// # Panics
-    /// Panics if `pdu` has fewer than 8 bytes.
+    /// Panics if `pdu` has fewer than 6 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 6, "TimeDate::from_pdu requires at least 6 bytes, got {}", pdu.len());
-        let local_minute_offset = if pdu.len() >= 7 { Some(pdu[6]) } else { None }
-            .and_then(slots::minute_offset::dec);
-        let local_hour_offset = if pdu.len() >= 8 { Some(pdu[7]) } else { None }
-            .and_then(slots::hour_offset::dec);
+        assert!(
+            pdu.len() >= 6,
+            "TimeDate::from_pdu requires at least 6 bytes, got {}",
+            pdu.len()
+        );
+        let local_minute_offset =
+            if pdu.len() >= 7 { Some(pdu[6]) } else { None }.and_then(slots::minute_offset::dec);
+        let local_hour_offset =
+            if pdu.len() >= 8 { Some(pdu[7]) } else { None }.and_then(slots::hour_offset::dec);
         Self {
             year: i32::from(pdu[5]) + 1985,
             month: u32::from(pdu[3]),
@@ -233,7 +237,11 @@ impl ElectronicEngineController1Message {
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 7, "ElectronicEngineController1Message::from_pdu requires at least 7 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 7,
+            "ElectronicEngineController1Message::from_pdu requires at least 7 bytes, got {}",
+            pdu.len()
+        );
         Self {
             engine_torque_mode: EngineTorqueMode::from_value(pdu[0]),
             driver_demand: slots::position_level2::dec(pdu[1]),
@@ -302,7 +310,11 @@ impl ElectronicEngineController2Message {
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 4, "ElectronicEngineController2Message::from_pdu requires at least 4 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 4,
+            "ElectronicEngineController2Message::from_pdu requires at least 4 bytes, got {}",
+            pdu.len()
+        );
         Self {
             accelerator_pedal1_low_idle_switch: slots::bool_from_value(pdu[0]),
             accelerator_pedal_kickdown_switch: slots::bool_from_value(pdu[0] >> 2),
@@ -368,7 +380,11 @@ impl ElectronicEngineController3Message {
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 4, "ElectronicEngineController3Message::from_pdu requires at least 4 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 4,
+            "ElectronicEngineController3Message::from_pdu requires at least 4 bytes, got {}",
+            pdu.len()
+        );
         Self {
             nominal_friction_percent_torque: slots::position_level2::dec(pdu[0]),
             engines_desired_operating_speed: slots::rotational_velocity::dec([pdu[1], pdu[2]]),
@@ -398,7 +414,8 @@ impl core::fmt::Display for ElectronicEngineController3Message {
             "Nominal friction percent torque: {}%; Engines desired operating speed: {} RPM; Engines desired operating speed asymmetry adjustment: {}",
             self.nominal_friction_percent_torque.unwrap_or(0),
             self.engines_desired_operating_speed.unwrap_or(0),
-            self.engines_desired_operating_speed_asymmetry_adjustment.unwrap_or(0)
+            self.engines_desired_operating_speed_asymmetry_adjustment
+                .unwrap_or(0)
         )
     }
 }
@@ -522,7 +539,11 @@ impl TorqueSpeedControl1Message {
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 4, "TorqueSpeedControl1Message::from_pdu requires at least 4 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 4,
+            "TorqueSpeedControl1Message::from_pdu requires at least 4 bytes, got {}",
+            pdu.len()
+        );
         Self {
             override_control_mode: OverrideControlMode::from_value(pdu[0]),
             speed_control_condition: RequestedSpeedControlCondition::from_value(pdu[0] >> 2),
@@ -585,7 +606,11 @@ impl AmbientConditionsMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "AmbientConditionsMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "AmbientConditionsMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             barometric_pressure: if pdu[0] == PDU_NOT_AVAILABLE {
                 None
@@ -652,7 +677,11 @@ impl VehiclePositionMessage {
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "VehiclePositionMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "VehiclePositionMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             latitude: if [pdu[0], pdu[1], pdu[2], pdu[3]] == [PDU_NOT_AVAILABLE; 4] {
                 None
@@ -670,20 +699,22 @@ impl VehiclePositionMessage {
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
     pub fn to_pdu(&self) -> [u8; 8] {
-        let lat_bytes = self
-            .latitude
-            .map_or([PDU_NOT_AVAILABLE; 4], |v| {
-                ((v * 1e7) as i32 + 210).to_le_bytes()
-            });
-        let lon_bytes = self
-            .longitude
-            .map_or([PDU_NOT_AVAILABLE; 4], |v| {
-                ((v * 1e7) as i32 + 210).to_le_bytes()
-            });
+        let lat_bytes = self.latitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
+            ((v * 1e7) as i32 + 210).to_le_bytes()
+        });
+        let lon_bytes = self.longitude.map_or([PDU_NOT_AVAILABLE; 4], |v| {
+            ((v * 1e7) as i32 + 210).to_le_bytes()
+        });
 
         [
-            lat_bytes[0], lat_bytes[1], lat_bytes[2], lat_bytes[3],
-            lon_bytes[0], lon_bytes[1], lon_bytes[2], lon_bytes[3],
+            lat_bytes[0],
+            lat_bytes[1],
+            lat_bytes[2],
+            lat_bytes[3],
+            lon_bytes[0],
+            lon_bytes[1],
+            lon_bytes[2],
+            lon_bytes[3],
         ]
     }
 }
@@ -722,7 +753,11 @@ impl FuelEconomyMessage {
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 7, "FuelEconomyMessage::from_pdu requires at least 7 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 7,
+            "FuelEconomyMessage::from_pdu requires at least 7 bytes, got {}",
+            pdu.len()
+        );
         Self {
             fuel_rate: if [pdu[0], pdu[1]] == [PDU_NOT_AVAILABLE; 2] {
                 None
@@ -733,14 +768,16 @@ impl FuelEconomyMessage {
                 None
             } else {
                 Some(
-                    (f32::from(u16::from_le_bytes([pdu[2], pdu[3]])) * (1.0 / 512.0)).clamp(0.0, 125.5),
+                    (f32::from(u16::from_le_bytes([pdu[2], pdu[3]])) * (1.0 / 512.0))
+                        .clamp(0.0, 125.5),
                 )
             },
             average_fuel_economy: if [pdu[4], pdu[5]] == [PDU_NOT_AVAILABLE; 2] {
                 None
             } else {
                 Some(
-                    (f32::from(u16::from_le_bytes([pdu[4], pdu[5]])) * (1.0 / 512.0)).clamp(0.0, 125.5),
+                    (f32::from(u16::from_le_bytes([pdu[4], pdu[5]])) * (1.0 / 512.0))
+                        .clamp(0.0, 125.5),
                 )
             },
             throttle_position: slots::position_level::dec(pdu[6]),
@@ -750,15 +787,19 @@ impl FuelEconomyMessage {
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
-        let fuel_rate_bytes = self
-            .fuel_rate
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| ((v * 20.0) as u16).to_le_bytes());
+        let fuel_rate_bytes = self.fuel_rate.map_or([PDU_NOT_AVAILABLE; 2], |v| {
+            ((v * 20.0) as u16).to_le_bytes()
+        });
         let inst_bytes = self
             .instantaneous_fuel_economy
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| ((v * 512.0) as u16).to_le_bytes());
+            .map_or([PDU_NOT_AVAILABLE; 2], |v| {
+                ((v * 512.0) as u16).to_le_bytes()
+            });
         let avg_bytes = self
             .average_fuel_economy
-            .map_or([PDU_NOT_AVAILABLE; 2], |v| ((v * 512.0) as u16).to_le_bytes());
+            .map_or([PDU_NOT_AVAILABLE; 2], |v| {
+                ((v * 512.0) as u16).to_le_bytes()
+            });
 
         [
             fuel_rate_bytes[0],
@@ -813,7 +854,11 @@ impl EngineFluidLevelPressure1Message {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "EngineFluidLevelPressure1Message::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "EngineFluidLevelPressure1Message::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             fuel_delivery_pressure: slots::pressure::dec(pdu[0]),
             extended_crankcase_blow_by_pressure: slots::pressure2::dec(pdu[1]),
@@ -872,7 +917,11 @@ impl FuelConsumptionMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "FuelConsumptionMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "FuelConsumptionMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             trip_fuel: slots::liquid_fuel_usage::dec([pdu[0], pdu[1], pdu[2], pdu[3]]),
             total_fuel_used: slots::liquid_fuel_usage::dec([pdu[4], pdu[5], pdu[6], pdu[7]]),
@@ -921,7 +970,11 @@ impl VehicleDistanceMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "VehicleDistanceMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "VehicleDistanceMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             trip_distance: slots::distance::dec([pdu[0], pdu[1], pdu[2], pdu[3]]),
             total_vehicle_distance: slots::distance::dec([pdu[4], pdu[5], pdu[6], pdu[7]]),
@@ -972,7 +1025,11 @@ impl ECUHistoryMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "ECUHistoryMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "ECUHistoryMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             total_ecu_distance: slots::distance::dec([pdu[0], pdu[1], pdu[2], pdu[3]]),
             total_ecu_run_time: slots::time::dec([pdu[4], pdu[5], pdu[6], pdu[7]]),
@@ -1010,7 +1067,11 @@ impl HighResolutionVehicleDistanceMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "HighResolutionVehicleDistanceMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "HighResolutionVehicleDistanceMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             total_vehicle_distance_m: slots::distance5m::dec([pdu[0], pdu[1], pdu[2], pdu[3]]),
             trip_distance_m: slots::distance5m::dec([pdu[4], pdu[5], pdu[6], pdu[7]]),
@@ -1128,18 +1189,18 @@ impl DriverTimeRelatedStates {
 pub struct TachographMessage {
     pub driver1_working_state: Option<DriverWorkingState>, // SPN 1612 (3 bits) at 1.1
     pub driver2_working_state: Option<DriverWorkingState>, // SPN 1613 (3 bits) at 1.4
-    pub vehicle_motion: Option<bool>,                     // SPN 1611 (2 bits) at 1.7
+    pub vehicle_motion: Option<bool>,                      // SPN 1611 (2 bits) at 1.7
     pub driver1_time_states: Option<DriverTimeRelatedStates>, // SPN 1617 (4 bits) at 2.1
-    pub driver1_card_present: Option<bool>,               // SPN 1615 (2 bits) at 2.5
-    pub vehicle_overspeed: Option<bool>,                  // SPN 1614 (2 bits) at 2.7
+    pub driver1_card_present: Option<bool>,                // SPN 1615 (2 bits) at 2.5
+    pub vehicle_overspeed: Option<bool>,                   // SPN 1614 (2 bits) at 2.7
     pub driver2_time_states: Option<DriverTimeRelatedStates>, // SPN 1618 (4 bits) at 3.1
-    pub driver2_card_present: Option<bool>,               // SPN 1616 (2 bits) at 3.5
-    pub system_event: Option<bool>,                       // SPN 1622 (2 bits) at 4.1
-    pub handling_information: Option<bool>,               // SPN 1621 (2 bits) at 4.3
-    pub tachograph_performance: Option<bool>,             // SPN 1620 (2 bits) at 4.5
-    pub direction_indicator: Option<bool>,                // SPN 1619 (2 bits) at 4.7
-    pub tachograph_output_shaft_speed: Option<u16>,       // SPN 1623 bytes 5-6 SAEvr01
-    pub tachograph_vehicle_speed: Option<u16>,            // SPN 1624 bytes 7-8 SAEvl02
+    pub driver2_card_present: Option<bool>,                // SPN 1616 (2 bits) at 3.5
+    pub system_event: Option<bool>,                        // SPN 1622 (2 bits) at 4.1
+    pub handling_information: Option<bool>,                // SPN 1621 (2 bits) at 4.3
+    pub tachograph_performance: Option<bool>,              // SPN 1620 (2 bits) at 4.5
+    pub direction_indicator: Option<bool>,                 // SPN 1619 (2 bits) at 4.7
+    pub tachograph_output_shaft_speed: Option<u16>,        // SPN 1623 bytes 5-6 SAEvr01
+    pub tachograph_vehicle_speed: Option<u16>,             // SPN 1624 bytes 7-8 SAEvl02
 }
 
 impl TachographMessage {
@@ -1147,7 +1208,11 @@ impl TachographMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "TachographMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "TachographMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         let b1 = pdu[0];
         let b2 = pdu[1];
         let b3 = pdu[2];
@@ -1247,7 +1312,10 @@ impl CabIlluminationMessage {
     /// Panics if `pdu` is empty.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(!pdu.is_empty(), "CabIlluminationMessage::from_pdu requires at least 1 byte, got 0");
+        assert!(
+            !pdu.is_empty(),
+            "CabIlluminationMessage::from_pdu requires at least 1 byte, got 0"
+        );
         Self {
             illumination_brightness_percent: slots::position_level::dec(pdu[0]),
         }
@@ -1362,7 +1430,11 @@ impl FanDriveMessage {
     /// Panics if `pdu` has fewer than 4 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 4, "FanDriveMessage::from_pdu requires at least 4 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 4,
+            "FanDriveMessage::from_pdu requires at least 4 bytes, got {}",
+            pdu.len()
+        );
         Self {
             estimated_percent_fan_speed: slots::position_level::dec(pdu[0]),
             fan_drive_state: FanDriveState::from_value(pdu[1]),
@@ -1423,7 +1495,11 @@ impl ShutdownMessage {
     /// Panics if `pdu` has fewer than 6 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 6, "ShutdownMessage::from_pdu requires at least 6 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 6,
+            "ShutdownMessage::from_pdu requires at least 6 bytes, got {}",
+            pdu.len()
+        );
         Self {
             idle_shutdown_has_shutdown_engine: slots::bool_from_value(pdu[0]),
             idle_shutdown_driver_alert_mode: slots::bool_from_value(pdu[0] >> 2),
@@ -1526,7 +1602,11 @@ impl PowerTakeoffInformationMessage {
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 7, "PowerTakeoffInformationMessage::from_pdu requires at least 7 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 7,
+            "PowerTakeoffInformationMessage::from_pdu requires at least 7 bytes, got {}",
+            pdu.len()
+        );
         Self {
             power_takeoff_oil_temperature: slots::temperature2::dec(pdu[0]),
             power_takeoff_speed: slots::rotational_velocity::dec([pdu[1], pdu[2]]),
@@ -1606,7 +1686,11 @@ impl EngineTemperature1Message {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "EngineTemperature1Message::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "EngineTemperature1Message::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             engine_coolant_temperature: slots::temperature2::dec(pdu[0]),
             fuel_temperature: slots::temperature2::dec(pdu[1]),
@@ -1680,7 +1764,11 @@ impl InletExhaustConditions1Message {
     /// Panics if `pdu` has fewer than 7 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 7, "InletExhaustConditions1Message::from_pdu requires at least 7 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 7,
+            "InletExhaustConditions1Message::from_pdu requires at least 7 bytes, got {}",
+            pdu.len()
+        );
         Self {
             particulate_trap_inlet_pressure: None,
             boost_pressure: slots::pressure3::dec(pdu[1]),
@@ -1804,7 +1892,11 @@ impl ElectronicBrakeController1Message {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "ElectronicBrakeController1Message::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "ElectronicBrakeController1Message::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             asr_engine_control_active: slots::bool_from_value(pdu[0]),
             asr_brake_control_active: slots::bool_from_value(pdu[0] >> 2),
@@ -1903,7 +1995,10 @@ impl TankInformation1Message {
     /// Panics if `pdu` is empty.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(!pdu.is_empty(), "TankInformation1Message::from_pdu requires at least 1 byte, got 0");
+        assert!(
+            !pdu.is_empty(),
+            "TankInformation1Message::from_pdu requires at least 1 byte, got 0"
+        );
         Self {
             catalyst_tank_level: slots::position_level::dec(pdu[0]),
         }
@@ -1958,7 +2053,11 @@ impl VehicleElectricalPowerMessage {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "VehicleElectricalPowerMessage::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "VehicleElectricalPowerMessage::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             net_battery_current: slots::electrical_current::dec(pdu[0]),
             alternator_current: slots::electrical_current2::dec(pdu[1]),
@@ -2021,7 +2120,11 @@ impl EngineFluidLevelPressure2Message {
     /// Panics if `pdu` has fewer than 8 bytes.
     #[must_use]
     pub fn from_pdu(pdu: &[u8]) -> Self {
-        assert!(pdu.len() >= 8, "EngineFluidLevelPressure2Message::from_pdu requires at least 8 bytes, got {}", pdu.len());
+        assert!(
+            pdu.len() >= 8,
+            "EngineFluidLevelPressure2Message::from_pdu requires at least 8 bytes, got {}",
+            pdu.len()
+        );
         Self {
             injection_control_pressure: slots::pressure5::dec([pdu[0], pdu[1]]),
             injector_metering_rail1_pressure: slots::pressure5::dec([pdu[2], pdu[3]]),
@@ -2121,7 +2224,8 @@ impl ResetMessage {
             slots::id::enc(self.service_component_identification),
             slots::bool_to_value(self.engine_build_hours_reset)
                 | (slots::bool_to_value(self.steering_straight_ahead_position_reset) << 2)
-                | (slots::bool_to_value(self.engine_spark_plug_secondary_voltage_tracking_reset) << 4)
+                | (slots::bool_to_value(self.engine_spark_plug_secondary_voltage_tracking_reset)
+                    << 4)
                 | (slots::bool_to_value(self.engine_ignition_control_maintenance_hours_reset) << 6),
             slots::bool_to_value(self.bin_lift_count_reset)
                 | (slots::bool_to_value(self.tire_configuration_information) << 2)
@@ -2938,10 +3042,7 @@ mod tests {
         let pdu = msg.to_pdu();
         let msg2 = ResetMessage::from_pdu(&pdu);
         assert_eq!(msg.trip_group_1, msg2.trip_group_1);
-        assert_eq!(
-            msg.trip_group_2_proprietary,
-            msg2.trip_group_2_proprietary
-        );
+        assert_eq!(msg.trip_group_2_proprietary, msg2.trip_group_2_proprietary);
         assert_eq!(
             msg.service_component_identification,
             msg2.service_component_identification

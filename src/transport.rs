@@ -292,8 +292,7 @@ mod tests {
     fn test_oversized_data() {
         // Test that oversized data is clamped to DATA_MAX_LENGTH (1785 bytes)
         let large_data = [0xAB; DATA_MAX_LENGTH + 100];
-        let transport = BroadcastTransport::new(0x01, PGN::AddressClaimed)
-            .with_data(&large_data);
+        let transport = BroadcastTransport::new(0x01, PGN::AddressClaimed).with_data(&large_data);
 
         // Should clamp to DATA_MAX_LENGTH
         assert_eq!(transport.len(), DATA_MAX_LENGTH);
@@ -333,8 +332,7 @@ mod tests {
     fn test_max_packets() {
         // Test with maximum packet count (255 packets * 7 bytes = 1785 bytes)
         let max_data = [0xCC; DATA_MAX_LENGTH];
-        let transport = BroadcastTransport::new(0x01, PGN::ProprietaryA)
-            .with_data(&max_data);
+        let transport = BroadcastTransport::new(0x01, PGN::ProprietaryA).with_data(&max_data);
 
         let expected_packets = DATA_MAX_LENGTH.div_ceil(DATA_FRAME_SIZE);
         assert_eq!(transport.packet_count(), expected_packets);
