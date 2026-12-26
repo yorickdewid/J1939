@@ -1,0 +1,39 @@
+[package]
+name = "j1939-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.j1939]
+path = ".."
+
+# Prevent this from interfering with workspaces
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "decode_spn"
+path = "fuzz_targets/decode_spn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_diagnostic"
+path = "fuzz_targets/decode_diagnostic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transport"
+path = "fuzz_targets/transport.rs"
+test = false
+doc = false
+bench = false

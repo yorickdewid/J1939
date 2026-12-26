@@ -1,6 +1,6 @@
 [package]
 name = "j1939"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["Yorick de Wid <ydewid@gmail.com>"]
 edition = "2024"
 rust-version = "1.85.0"
@@ -12,7 +12,7 @@ categories = ["no-std", "embedded", "parsing", "network-programming"]
 keywords = ["can", "j1939", "sae-j1939", "automotive", "industrial"]
 license = "GPL-3.0-only"
 readme = "README.md"
-include = ["src/**/*", "examples/**/*", "LICENSE", "README.md"]
+include = ["src/**/*", "examples/**/*", "CHANGELOG.md", "LICENSE", "README.md"]
 
 [features]
 default = ["chrono"]
