@@ -1,6 +1,7 @@
-use crate::PDU_MAX_LENGTH;
+use crate::{DecodeError, PDU_MAX_LENGTH};
 
-#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Name {
     /// Identity number.
     pub identity_number: u32,
@@ -75,6 +76,49 @@ impl Name {
             industry_group,
             arbitrary_address: arbitrary_address != 0,
         }
+    }
+
+    /// Decode a `Name` from a PDU byte slice without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `bytes` has fewer than 8 bytes.
+    pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let arr: [u8; PDU_MAX_LENGTH] = bytes
+            .get(..PDU_MAX_LENGTH)
+            .and_then(|s| s.try_into().ok())
+            .ok_or(DecodeError::InvalidLength {
+                expected: PDU_MAX_LENGTH,
+                actual: bytes.len(),
+            })?;
+        Ok(Self::from_bytes(arr))
+    }
+
+    /// Convert the 64-bit NAME into a little-endian unsigned integer per SAE J1939-81.
+    ///
+    /// During address-claim contention, the ECU with the lower 64-bit NAME value wins.
+    #[must_use]
+    pub fn to_u64(self) -> u64 {
+        u64::from_le_bytes(self.to_bytes())
+    }
+
+    /// Construct a `Name` from its 64-bit little-endian integer representation.
+    #[must_use]
+    pub fn from_u64(value: u64) -> Self {
+        Self::from_bytes(value.to_le_bytes())
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    /// Orders NAMEs by their 64-bit unsigned value per SAE J1939-81 address arbitration
+    /// (lower numeric NAME has higher priority).
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.to_u64().cmp(&other.to_u64())
     }
 }
 
@@ -336,5 +380,35 @@ mod tests {
         assert!(!decoded.arbitrary_address);
         // Byte 6 LSB reserved bit must be 0
         assert_eq!(bytes[6] & 0x01, 0);
+    }
+
+    #[test]
+    fn test_name_try_from_bytes_and_u64_ordering() {
+        let low = NameBuilder::default()
+            .identity_number(1)
+            .manufacturer_code(10)
+            .industry_group(0)
+            .arbitrary_address(false)
+            .build();
+        let high = NameBuilder::default()
+            .identity_number(1)
+            .manufacturer_code(10)
+            .industry_group(0)
+            .arbitrary_address(true)
+            .build();
+
+        assert!(low < high);
+        assert_eq!(Name::from_u64(low.to_u64()), low);
+        assert_eq!(Name::from_u64(high.to_u64()), high);
+
+        let bytes = low.to_bytes();
+        assert_eq!(Name::try_from_bytes(&bytes), Ok(low));
+        assert_eq!(
+            Name::try_from_bytes(&bytes[..7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
+            })
+        );
     }
 }

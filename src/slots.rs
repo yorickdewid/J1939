@@ -87,11 +87,8 @@ pub mod count {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -112,11 +109,8 @@ pub mod rotational_velocity {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
-        if value == [crate::PDU_NOT_AVAILABLE; 2] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(u16::from_le_bytes(value))) as u16)
+        let raw = crate::classify_u16(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -137,11 +131,8 @@ pub mod temperature {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: [u8; 2]) -> Option<i16> {
-        if value == [crate::PDU_NOT_AVAILABLE; 2] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(u16::from_le_bytes(value))) as i16)
+        let raw = crate::classify_u16(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -162,11 +153,8 @@ pub mod temperature2 {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: u8) -> Option<i16> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as i16)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -187,11 +175,8 @@ pub mod electrical_current {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: u8) -> Option<i8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as i8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -212,11 +197,8 @@ pub mod electrical_current2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -237,11 +219,8 @@ pub mod electrical_voltage {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
-        if value == [crate::PDU_NOT_AVAILABLE; 2] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(u16::from_le_bytes(value))) as u16)
+        let raw = crate::classify_u16(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -262,11 +241,8 @@ pub mod position_level {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -287,11 +263,8 @@ pub mod position_level2 {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: u8) -> Option<i8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as i8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -312,11 +285,8 @@ pub mod position_level3 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -337,11 +307,8 @@ pub mod pressure {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u16> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u16)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -362,11 +329,8 @@ pub mod pressure2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -387,11 +351,8 @@ pub mod pressure3 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u16> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u16)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -412,11 +373,8 @@ pub mod pressure4 {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: [u8; 2]) -> Option<i16> {
-        if value == [crate::PDU_NOT_AVAILABLE; 2] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(u16::from_le_bytes(value))) as i16)
+        let raw = crate::classify_u16(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -437,11 +395,8 @@ pub mod pressure5 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
-        if value == [crate::PDU_NOT_AVAILABLE; 2] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(u16::from_le_bytes(value))) as u16)
+        let raw = crate::classify_u16(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -463,11 +418,8 @@ pub mod pressure6 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -488,11 +440,8 @@ pub mod liquid_fuel_usage {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
-        if value == [crate::PDU_NOT_AVAILABLE; 4] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f64::from(u32::from_le_bytes(value))) as u32)
+        let raw = crate::classify_u32(value).ok()?;
+        Some(RESOLUTION.dec(f64::from(raw)) as u32)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -514,11 +463,8 @@ pub mod distance5m {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 4]) -> Option<u64> {
-        if value == [crate::PDU_NOT_AVAILABLE; 4] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f64::from(u32::from_le_bytes(value))) as u64)
+        let raw = crate::classify_u32(value).ok()?;
+        Some(RESOLUTION.dec(f64::from(raw)) as u64)
     }
 
     #[allow(
@@ -543,11 +489,8 @@ pub mod distance {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
-        if value == [crate::PDU_NOT_AVAILABLE; 4] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f64::from(u32::from_le_bytes(value))) as u32)
+        let raw = crate::classify_u32(value).ok()?;
+        Some(RESOLUTION.dec(f64::from(raw)) as u32)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -569,11 +512,8 @@ pub mod velocity_linear2 {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
-        if value == [crate::PDU_NOT_AVAILABLE; 2] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(u16::from_le_bytes(value))) as u16)
+        let raw = crate::classify_u16(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -594,11 +534,8 @@ pub mod time {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
-        if value == [crate::PDU_NOT_AVAILABLE; 4] {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f64::from(u32::from_le_bytes(value))) as u32)
+        let raw = crate::classify_u32(value).ok()?;
+        Some(RESOLUTION.dec(f64::from(raw)) as u32)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -620,10 +557,8 @@ pub mod minute_offset {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: u8) -> Option<i8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-        Some(RESOLUTION.dec(f32::from(value)) as i8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -644,10 +579,8 @@ pub mod hour_offset {
 
     #[allow(clippy::cast_possible_truncation)]
     pub fn dec(value: u8) -> Option<i8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-        Some(RESOLUTION.dec(f32::from(value)) as i8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -668,17 +601,62 @@ pub mod id {
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn dec(value: u8) -> Option<u8> {
-        if value == crate::PDU_NOT_AVAILABLE {
-            return None;
-        }
-
-        Some(RESOLUTION.dec(f32::from(value)) as u8)
+        let raw = crate::classify_u8(value).ok()?;
+        Some(RESOLUTION.dec(f32::from(raw)) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
             RESOLUTION.enc(f32::from(v)) as u8
+        })
+    }
+}
+
+/// Linear velocity with 1 km/h per bit resolution (`0..=250` km/h, `SAEvl04`), e.g. SPN 86.
+pub mod velocity_1kmh {
+    pub fn dec(value: u8) -> Option<u8> {
+        crate::classify_u8(value).ok()
+    }
+
+    pub fn enc(value: Option<u8>) -> u8 {
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
+    }
+}
+
+/// Engine revolutions with 1000 r/bit resolution (`0..=4_211_081_215_000` r), e.g. SPN 249.
+pub mod revolutions {
+    const MAX_RAW: u64 = 0xFAFF_FFFF;
+
+    pub fn dec(value: [u8; 4]) -> Option<u64> {
+        let raw = crate::classify_u32(value).ok()?;
+        Some(u64::from(raw) * 1000)
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn enc(value: Option<u64>) -> [u8; 4] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
+            let raw = (v.saturating_add(500) / 1000).min(MAX_RAW) as u32;
+            raw.to_le_bytes()
+        })
+    }
+}
+
+/// Transmission gear ratio with `0.001` per bit resolution (`0.0..=64.255`), e.g. SPN 526.
+pub mod gear_ratio {
+    const MAX_RATIO: f32 = 64.255;
+
+    pub fn dec(value: [u8; 2]) -> Option<f32> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(f32::from(raw) * 0.001)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn enc(value: Option<f32>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            let clamped = v.clamp(0.0, MAX_RATIO);
+            let raw = (clamped * 1000.0 + 0.5) as u16;
+            raw.to_le_bytes()
         })
     }
 }
@@ -967,5 +945,52 @@ mod tests {
         assert_eq!(position_level2::enc(Some(-128)), 0);
         assert_eq!(position_level2::enc(Some(127)), 250);
         assert_eq!(count::enc(Some(255)), 250);
+    }
+
+    #[test]
+    fn slots_reject_error_and_out_of_range_indicators() {
+        // 1-byte Error (0xFE) and OutOfRange (0xFB..=0xFD) return None
+        assert_eq!(temperature2::dec(0xFE), None);
+        assert_eq!(temperature2::dec(0xFB), None);
+        assert_eq!(pressure::dec(0xFE), None);
+        assert_eq!(position_level2::dec(0xFE), None);
+        // source_address allows 0xFE (Null address) and only treats 0xFF as None
+        assert_eq!(source_address::dec(0xFE), Some(0xFE));
+
+        // 2-byte Error (0xFE00..=0xFEFF) and OutOfRange (0xFB00..=0xFDFF)
+        assert_eq!(rotational_velocity::dec([0x00, 0xFE]), None);
+        assert_eq!(temperature::dec([0xFF, 0xFE]), None);
+        assert_eq!(pressure4::dec([0x00, 0xFB]), None);
+        assert_eq!(velocity_linear2::dec([0x00, 0xFF]), None);
+
+        // 4-byte Error (0xFE00_0000..=0xFEFF_FFFF) and OutOfRange (0xFB00_0000..=0xFDFF_FFFF)
+        assert_eq!(distance::dec([0x00, 0x00, 0x00, 0xFE]), None);
+        assert_eq!(distance5m::dec([0x00, 0x00, 0x00, 0xFB]), None);
+        assert_eq!(liquid_fuel_usage::dec([0x00, 0x00, 0x00, 0xFF]), None);
+        assert_eq!(time::dec([0x00, 0x00, 0x00, 0xFE]), None);
+        assert_eq!(revolutions::dec([0x00, 0x00, 0x00, 0xFE]), None);
+        assert_eq!(velocity_1kmh::dec(0xFE), None);
+        assert_eq!(gear_ratio::dec([0x00, 0xFE]), None);
+    }
+
+    #[test]
+    fn velocity_1kmh_revolutions_and_gear_ratio_roundtrip() {
+        assert_eq!(velocity_1kmh::dec(velocity_1kmh::enc(Some(88))), Some(88));
+        assert_eq!(velocity_1kmh::enc(Some(255)), 250);
+        assert_eq!(velocity_1kmh::dec(velocity_1kmh::enc(None)), None);
+
+        assert_eq!(
+            revolutions::dec(revolutions::enc(Some(123_456_000))),
+            Some(123_456_000)
+        );
+        assert_eq!(
+            revolutions::dec(revolutions::enc(Some(4_211_081_215_000))),
+            Some(4_211_081_215_000)
+        );
+        assert_eq!(revolutions::dec(revolutions::enc(None)), None);
+
+        let ratio = gear_ratio::dec(gear_ratio::enc(Some(3.725))).expect("valid gear ratio");
+        assert!((ratio - 3.725).abs() < 0.0015);
+        assert_eq!(gear_ratio::dec(gear_ratio::enc(None)), None);
     }
 }

@@ -60,18 +60,21 @@ $ cargo run --example j1939decode 0x18FEE6EE#243412024029837D
 
 This runs a J1939 decoder on the ID '0x18FEE6EE' and the data '243412024029837D' (which is PGN TimeDate).
 
-When invoked without an argument and stdin is piped, the decoder reads one frame per line and prints a one-line summary. The last whitespace-separated token of each line is parsed as `<id>#<data>`, so `candump -L` output works directly.
+When invoked without an argument and stdin is piped, the decoder reads one frame per line and prints a one-line summary. The last whitespace-separated token of each line is parsed as `<id>#<data>`, so `candump -L` output works directly. Pass `-d` / `--decode` to also decode known PGNs and reassemble multi-frame BAM transfers live:
 
 ```sh
-$ candump -L can0 | cargo run --example j1939decode
-0x18FEE6EE pri=6 PGN=TimeDate(0xFEE6) SA=0xEE GE=0xE6 DATA=243412024029837D
-0x0CF00400 pri=3 PGN=ElectronicEngineController1(0xF004) SA=0x00 GE=0x04 DATA=0000000000000000
+$ candump -L can0 | cargo run --example j1939decode -- --decode
+0x18FEE6EE pri=6 PGN=TimeDate(0xFEE6) SA=0xEE GE=0xE6 DATA=243412024029837D | 2026-02-16 18:52:09 UTC+00:06
+0x0CF00400 pri=3 PGN=ElectronicEngineController1(0xF004) SA=0x00 GE=0x04 DATA=F07D7D801900F0FF | ...
 ```
 
+## Features & `no_std`
 
-## no_std
+This crate supports `no_std` with zero heap allocations and `#![deny(unsafe_code)]`.
 
-This crate supports no_std. By default the crate creates no_std targets which means you can use the J1939 crate on embedded systems that do not support dynamic allocation.
+Optional Cargo features:
+- `chrono` (enabled by default): `chrono::DateTime` / `NaiveDateTime` conversions for `TimeDate`.
+- `serde`: `Serialize` / `Deserialize` derives (compatible with `no_std`) on core types, PGN messages, diagnostics, and transport messages.
 
 # Contribution
 

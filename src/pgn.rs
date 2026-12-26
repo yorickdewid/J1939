@@ -1,7 +1,8 @@
 use crate::PGN_MAX_LENGTH;
 
 /// Parameter group number.
-#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PGN {
     /// TSC1 - Torque/Speed Control 1.
     TorqueSpeedControl1,

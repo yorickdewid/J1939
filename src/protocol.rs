@@ -1,5 +1,5 @@
 use crate::{
-    Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN,
+    DecodeError, Frame, FrameBuilder, IdBuilder, Name, PDU_NOT_AVAILABLE, PGN,
     spn::{AcknowledgmentMessage, AcknowledgmentType},
     transport::BroadcastTransport,
 };
@@ -16,6 +16,20 @@ pub fn request(da: u8, sa: u8, pgn: PGN) -> Frame {
         .build()
 }
 
+/// Extract requested PGN from a Request (PGN 59904) PDU without panicking.
+///
+/// # Errors
+/// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 3 bytes.
+pub fn try_request_from_pdu(pdu: &[u8]) -> Result<PGN, DecodeError> {
+    if pdu.len() < 3 {
+        return Err(DecodeError::InvalidLength {
+            expected: 3,
+            actual: pdu.len(),
+        });
+    }
+    Ok(PGN::from_le_bytes([pdu[0], pdu[1], pdu[2]]))
+}
+
 /// Extract PGN from PDU.
 ///
 /// # Panics
@@ -28,6 +42,18 @@ pub fn request_from_pdu(pdu: &[u8]) -> PGN {
         pdu.len()
     );
     PGN::from_le_bytes([pdu[0], pdu[1], pdu[2]])
+}
+
+/// Create DM3 (PGN 65228) request to clear/reset previously active DTCs.
+#[must_use]
+pub fn clear_previously_active_dtcs(da: u8, sa: u8) -> Frame {
+    request(da, sa, PGN::DiagnosticMessage3)
+}
+
+/// Create DM11 (PGN 65235) request to clear/reset active DTCs.
+#[must_use]
+pub fn clear_active_dtcs(da: u8, sa: u8) -> Frame {
+    request(da, sa, PGN::DiagnosticMessage11)
 }
 
 /// Create address claimed frame.
@@ -183,5 +209,31 @@ mod tests {
     #[should_panic(expected = "request_from_pdu requires at least 3 bytes")]
     fn request_from_pdu_short_panics() {
         let _ = request_from_pdu(&[0x00, 0xEE]);
+    }
+
+    #[test]
+    fn try_request_and_dm3_dm11_helpers() {
+        assert_eq!(
+            try_request_from_pdu(&[0x00, 0xEE]),
+            Err(DecodeError::InvalidLength {
+                expected: 3,
+                actual: 2,
+            })
+        );
+        assert_eq!(
+            try_request_from_pdu(&[0x00, 0xEE, 0x00]),
+            Ok(PGN::AddressClaimed)
+        );
+
+        let dm3 = clear_previously_active_dtcs(0x00, 0xF9);
+        assert_eq!(dm3.id().pgn(), PGN::Request);
+        assert_eq!(try_request_from_pdu(dm3.pdu()), Ok(PGN::DiagnosticMessage3));
+
+        let dm11 = clear_active_dtcs(0xFF, 0xF9);
+        assert_eq!(dm11.id().pgn(), PGN::Request);
+        assert_eq!(
+            try_request_from_pdu(dm11.pdu()),
+            Ok(PGN::DiagnosticMessage11)
+        );
     }
 }

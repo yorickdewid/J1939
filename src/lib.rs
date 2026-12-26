@@ -3,6 +3,7 @@
 #![no_std]
 
 pub mod diagnostic;
+mod error;
 mod name;
 mod pgn;
 pub mod protocol;
@@ -11,6 +12,7 @@ mod slots;
 pub mod spn;
 pub mod transport;
 
+pub use error::*;
 pub use name::*;
 pub use pgn::*;
 pub use sa::*;
@@ -37,13 +39,15 @@ pub const ID_BIT_MASK: u32 = 0x1fff_ffff;
 /// destination address. PDU2 format can only sent broadcasts. The PDU format byte in the identifier
 /// determines the message format. If the PDU format byte is less than 240 (0xF0) then the format is
 /// PDU1 and if it is greater than 239 it is PDU2.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PDUFormat {
     PDU1(u8),
     PDU2(u8),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Id(u32);
 
 /// Frame ID
@@ -271,7 +275,8 @@ impl IdBuilder {
 }
 
 /// Data frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Frame {
     /// Frame ID.
     id: Id,
