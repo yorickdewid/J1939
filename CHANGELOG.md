@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-31
+
+### Added
+- **New PGN & Diagnostic Decoders (`src/pgn.rs`, `src/spn.rs`, `src/diagnostic.rs`):**
+  - Electronic Retarder Controller 1 (`ERC1`, PGN 61440 / `0xF000`) — `ElectronicRetarderController1Message` (PR #23).
+  - High Resolution Fuel Consumption (`HRLFC`, PGN 64777 / `0xFD09`) — `HighResolutionFuelConsumptionMessage` (PR #23).
+  - ECU Identification Information (`ECUID`, PGN 64965 / `0xFDC5`) — zero-allocation `*`-delimited `ECUIdentificationMessage<'a>` (PR #23).
+  - Wheel Speed Information (`EBC2`, PGN 65215 / `0xFEBF`) — `WheelSpeedInformationMessage` (PR #23).
+  - Service Information (`SERV`, PGN 65216 / `0xFEC0`) — `ServiceInformationMessage` (PR #23).
+  - Diagnostic Readiness 1 (`DM5`, PGN 65230 / `0xFECE`) — `DiagnosticReadiness1` (PR #23).
+  - Idle Operation (`IO`, PGN 65244 / `0xFEDC`) — `IdleOperationMessage` (PR #23).
+  - Vehicle Weight (`VW`, PGN 65258 / `0xFEEA`) — `VehicleWeightMessage` (PR #23).
+  - Brakes (`B`, PGN 65274 / `0xFEFA`) — `BrakesMessage` (PR #23).
+  - Water in Fuel Indicator (`WFI`, PGN 65279 / `0xFEFF`) — `WaterInFuelIndicatorMessage` (PR #23).
+- **Additive SPN Helpers on Existing PGNs (`src/spn.rs`):**
+  - `EEC1`: SPN 2432 (`engine_demand_percent_torque_from_pdu`) and SPN 4154 (`actual_torque_high_res_from_pdu`) (PR #23).
+  - `EEC2`: SPN 29 (`accelerator_pedal_position2_from_pdu`) and SPN 3357 (`actual_max_available_percent_torque_from_pdu`) (PR #23).
+  - `TI1`: SPN 3031 (`catalyst_tank_temperature_from_pdu`) (PR #23).
+  - `TSC1`: SPNs 4206/4207 rolling-counter and checksum (`compute_checksum`, `to_pdu_with_checksum`, `verify_checksum`) (PR #23).
+- **SAE J1939-81 Address Claiming (`src/address_claim.rs`):** zero-allocation `AddressClaimManager` with 250 ms contention timer, NAME priority arbitration, Request-for-AC responses, 120-bit arbitrary address tracking (`128..=247`), and Cannot Claim (`0xFE`) (PR #23).
+- **Lossless Fixed-Point Precision Slots (`src/slots.rs`):** `slots::precision` `const fn` decoders returning `Signal<T>` (`Valid`, `Error`, `OutOfRange`, `NotAvailable`) for RPM, temperature, velocity, voltage, position/percentage, pressure, and altitude (PR #23).
+- **Embedded Ecosystem Cargo Features (`Cargo.toml`, `src/lib.rs`):**
+  - `embedded-can`: `Id` ↔ `embedded_can::ExtendedId` conversions and `embedded_can::Frame` for `Frame` (PR #23).
+  - `defmt`: `defmt::Format` derives across core types, PGNs, diagnostics, address-claim states, and transport types (PR #23).
+- **CLI, Fuzzers & Docs:** wired all new PGNs, DM5, DM12, SPN helpers, and `AddressClaimManager` into `examples/j1939decode.rs` and `fuzz/`, added crate-level doctests, and configured `[package.metadata.docs.rs]` with `all-features = true` (PR #23).
+
 ## [0.4.2] - 2026-12-31
 
 ### Fixed
