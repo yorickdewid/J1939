@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-31
+
+### Fixed
+- **Transport Protocol (`src/transport.rs`):**
+  - Persisted `negotiated_max_packets_per_cts` from `TP.CM_RTS` across all subsequent CTS windows, fixing a multi-window deadlock when `sender.max_packets_per_cts < receiver.max_packets_per_cts` (PR #21).
+  - Fixed `PeerTransport::with_max_retransmits(255)` `u8` saturation so the 256th retransmit aborts with `AbortReason::MaxRetransmit` (PR #21).
+  - Clamped `BroadcastTransport::from_frame` copy length to `data_length` rather than `EFFECTIVE_CAP` (PR #21).
+- **Core Trait Invariants (`src/lib.rs`, `src/name.rs`):**
+  - Implemented `PartialEq`, `Eq`, and `Hash` on `Frame` using only active `pdu()` bytes and cleared trailing bytes in `FrameBuilder::set_len` and `serde::Deserialize` (PR #21).
+  - Implemented `PartialEq` and `Hash` on `Name` via canonical `to_u64()` to stay coherent with `Ord` (PR #21).
+- **Slots, SPNs, and CLI (`src/slots.rs`, `src/spn.rs`, `examples/j1939decode.rs`):**
+  - Fixed `EngineTorqueMode::Other` encoding (`0b1110` instead of `0b1111` Not Available) so it round-trips cleanly (PR #21).
+  - Switched `position_level::enc` to `.div_ceil(2)` so all `0..=100%` (including odd percentages) round-trip losslessly (PR #21).
+  - Widened `position_level3` (EEC2 SPN 92 `percent_load_at_current_speed`) to the full SAE J1939-71 range `0..=250%` (PR #21).
+  - Fixed `SoftwareIdentificationMessage::fields()` phantom trailing empty field and `ComponentIdentificationMessage::try_from_pdu` handling of trailing non-UTF-8 bytes after the 4th `*` delimiter (PR #21).
+  - Clamped `TimeDate::to_pdu` fields within valid J1939 operational byte ranges and fixed `FanDriveMessage` `Display` for `None` (PR #21).
+  - Wired `TransmissionFluids`, `VehicleHours`, and `VehicleDirectionSpeed` into `examples/j1939decode.rs` (PR #21).
+
 ## [0.4.1] - 2026-12-31
 
 ### Fixed
