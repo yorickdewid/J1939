@@ -1,6 +1,6 @@
 use crate::{DecodeError, PDU_MAX_LENGTH};
 
-#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
+#[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Name {
     /// Identity number.
@@ -104,6 +104,20 @@ impl Name {
     #[must_use]
     pub const fn from_u64(value: u64) -> Self {
         Self::from_bytes(value.to_le_bytes())
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_u64() == other.to_u64()
+    }
+}
+
+impl Eq for Name {}
+
+impl core::hash::Hash for Name {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.to_u64().hash(state);
     }
 }
 

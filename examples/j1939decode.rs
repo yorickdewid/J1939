@@ -17,7 +17,8 @@ use j1939::spn::{
     FuelConsumptionMessage, FuelEconomyMessage, HighResolutionVehicleDistanceMessage,
     InletExhaustConditions1Message, PowerTakeoffInformationMessage, ResetMessage, ShutdownMessage,
     SoftwareIdentificationMessage, TachographMessage, TankInformation1Message, TimeDate,
-    TorqueSpeedControl1Message, VehicleDistanceMessage, VehicleElectricalPowerMessage,
+    TorqueSpeedControl1Message, TransmissionFluidsMessage, VehicleDirectionSpeedMessage,
+    VehicleDistanceMessage, VehicleElectricalPowerMessage, VehicleHoursMessage,
     VehicleIdentificationMessage, VehiclePositionMessage,
 };
 use j1939::transport::{BroadcastTransport, ConnectionManagementMessage};
@@ -109,6 +110,7 @@ fn format_engine_and_chassis_pgn(pgn: PGN, data: &[u8]) -> Result<Option<String>
         PGN::ElectronicTransmissionController2 => {
             ElectronicTransmissionController2Message::try_from_pdu(data)?.to_string()
         }
+        PGN::TransmissionFluids => TransmissionFluidsMessage::try_from_pdu(data)?.to_string(),
         PGN::CruiseControlVehicleSpeed => {
             CruiseControlVehicleSpeedMessage::try_from_pdu(data)?.to_string()
         }
@@ -116,6 +118,8 @@ fn format_engine_and_chassis_pgn(pgn: PGN, data: &[u8]) -> Result<Option<String>
         PGN::EngineHoursRevolutions => {
             EngineHoursRevolutionsMessage::try_from_pdu(data)?.to_string()
         }
+        PGN::VehicleHours => VehicleHoursMessage::try_from_pdu(data)?.to_string(),
+        PGN::VehicleDirectionSpeed => VehicleDirectionSpeedMessage::try_from_pdu(data)?.to_string(),
         PGN::AmbientConditions => AmbientConditionsMessage::try_from_pdu(data)?.to_string(),
         PGN::VehiclePosition => VehiclePositionMessage::try_from_pdu(data)?.to_string(),
         PGN::FuelEconomy => FuelEconomyMessage::try_from_pdu(data)?.to_string(),

@@ -325,7 +325,7 @@ impl IdBuilder {
 }
 
 /// Data frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Frame {
     /// Frame ID.
@@ -334,6 +334,21 @@ pub struct Frame {
     pdu: [u8; PDU_MAX_LENGTH],
     /// PDU length (`0..=8`).
     pdu_length: u8,
+}
+
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.pdu() == other.pdu()
+    }
+}
+
+impl Eq for Frame {}
+
+impl core::hash::Hash for Frame {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+        self.pdu().hash(state);
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -345,10 +360,11 @@ impl<'de> serde::Deserialize<'de> for Frame {
             pdu: [u8; PDU_MAX_LENGTH],
             pdu_length: u8,
         }
-        let raw = RawFrame::deserialize(deserializer)?;
+        let mut raw = RawFrame::deserialize(deserializer)?;
         #[allow(clippy::cast_possible_truncation)]
         let max_len = PDU_MAX_LENGTH as u8;
         let pdu_length = raw.pdu_length.min(max_len);
+        raw.pdu[usize::from(pdu_length)..].fill(PDU_NOT_AVAILABLE);
         Ok(Self {
             id: raw.id,
             pdu: raw.pdu,
@@ -536,15 +552,23 @@ impl FrameBuilder {
     }
 
     /// Set PDU length (clamped to `0..=8`).
+    ///
+    /// Unused trailing bytes beyond the new length are cleared to [`PDU_NOT_AVAILABLE`] (`0xFF`).
     #[inline]
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
     pub const fn set_len(mut self, len: usize) -> Self {
-        self.pdu_length = if len > PDU_MAX_LENGTH {
-            PDU_MAX_LENGTH as u8
+        let clamped = if len > PDU_MAX_LENGTH {
+            PDU_MAX_LENGTH
         } else {
-            len as u8
+            len
         };
+        let mut i = clamped;
+        while i < PDU_MAX_LENGTH {
+            self.pdu[i] = PDU_NOT_AVAILABLE;
+            i += 1;
+        }
+        self.pdu_length = clamped as u8;
         self
     }
 
