@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-31
+
+### Fixed
+- Fixed `PeerTransport` failing to complete full 255-packet transfers (1779–1785 bytes, including `DATA_MAX_LENGTH = 1785`) where `next_seq: u8` saturated at 255 in `next_data_frame` and `handle_receiver_dt` (PR #19, Fixes #18).
+
 ## [0.4.0] - 2026-12-26
 
 ### Added
