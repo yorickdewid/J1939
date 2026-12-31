@@ -2,6 +2,7 @@ use crate::{DecodeError, PDU_MAX_LENGTH};
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Name {
     /// Identity number.
     pub identity_number: u32,

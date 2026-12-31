@@ -1,3 +1,4 @@
+#[must_use]
 pub const fn bool_from_value(value: u8) -> Option<bool> {
     match value & 0b11 {
         0b00 => Some(false),
@@ -6,6 +7,7 @@ pub const fn bool_from_value(value: u8) -> Option<bool> {
     }
 }
 
+#[must_use]
 pub const fn bool_to_value(value: Option<bool>) -> u8 {
     match value {
         Some(false) => 0b00,
@@ -15,6 +17,7 @@ pub const fn bool_to_value(value: Option<bool>) -> u8 {
 }
 
 pub mod source_address {
+    #[must_use]
     pub const fn dec(value: u8) -> Option<u8> {
         if value == crate::PDU_NOT_AVAILABLE {
             return None;
@@ -22,6 +25,7 @@ pub mod source_address {
         Some(value)
     }
 
+    #[must_use]
     pub const fn enc(value: Option<u8>) -> u8 {
         match value {
             Some(v) => v,
@@ -31,10 +35,12 @@ pub mod source_address {
 }
 
 pub mod count {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         crate::classify_u8(value).ok()
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
     }
@@ -42,11 +48,13 @@ pub mod count {
 
 /// Rotational velocity with `0.125 rpm/bit` (`1/8`) resolution (`0..=8031` rpm).
 pub mod rotational_velocity {
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(raw >> 3)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             (v.min(8031) << 3).to_le_bytes()
@@ -59,12 +67,14 @@ pub mod temperature {
     const OFFSET_SCALED: i32 = 273 * 32;
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<i16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(((i32::from(raw) - OFFSET_SCALED) / 32) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             let clamped = i32::from(v.clamp(-273, 1734));
@@ -75,12 +85,14 @@ pub mod temperature {
 
 /// Temperature with `1 °C/bit` resolution and `-40 °C` offset (`-40..=210 °C`).
 pub mod temperature2 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<i16> {
         let raw = crate::classify_u8(value).ok()?;
         Some(i16::from(raw) - 40)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i16>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| (v.clamp(-40, 210) + 40) as u8)
     }
@@ -89,12 +101,14 @@ pub mod temperature2 {
 /// Electrical current with `1 A/bit` resolution and `-125 A` offset (`-125..=125 A`).
 pub mod electrical_current {
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: u8) -> Option<i8> {
         let raw = crate::classify_u8(value).ok()?;
         Some((i16::from(raw) - 125) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
             (i16::from(v.clamp(-125, 125)) + 125) as u8
@@ -104,10 +118,12 @@ pub mod electrical_current {
 
 /// Electrical current with `1 A/bit` resolution (`0..=250 A`).
 pub mod electrical_current2 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         crate::classify_u8(value).ok()
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
     }
@@ -115,11 +131,13 @@ pub mod electrical_current2 {
 
 /// Electrical potential with `0.05 V/bit` (`1/20`) resolution (`0..=3212 V`).
 pub mod electrical_voltage {
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(raw / 20)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             (v.min(3212) * 20).to_le_bytes()
@@ -130,12 +148,14 @@ pub mod electrical_voltage {
 /// Percentage/position level with `0.4 %/bit` (`2/5`) resolution (`0..=100 %`).
 pub mod position_level {
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         let raw = crate::classify_u8(value).ok()?;
         Some(((u16::from(raw) * 2) / 5) as u8)
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
             (u16::from(v.min(100)) * 5).div_ceil(2) as u8
@@ -146,12 +166,14 @@ pub mod position_level {
 /// Signed percentage/gear with `1/bit` resolution and `-125` offset (`-125..=125`).
 pub mod position_level2 {
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: u8) -> Option<i8> {
         let raw = crate::classify_u8(value).ok()?;
         Some((i16::from(raw) - 125) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
             (i16::from(v.clamp(-125, 125)) + 125) as u8
@@ -161,10 +183,12 @@ pub mod position_level2 {
 
 /// Position/percentage level with `1%/bit` resolution (`0..=250%`, e.g. SPN 92 Engine Percent Load).
 pub mod position_level3 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         crate::classify_u8(value).ok()
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
     }
@@ -172,12 +196,14 @@ pub mod position_level3 {
 
 /// Pressure with `4 kPa/bit` resolution (`0..=1000 kPa`).
 pub mod pressure {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u16> {
         let raw = crate::classify_u8(value).ok()?;
         Some(u16::from(raw) * 4)
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn enc(value: Option<u16>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| (v.min(1000) / 4) as u8)
     }
@@ -185,11 +211,13 @@ pub mod pressure {
 
 /// Pressure with `0.05 kPa/bit` (`1/20`) resolution (`0..=12 kPa`).
 pub mod pressure2 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         let raw = crate::classify_u8(value).ok()?;
         Some(raw / 20)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(12) * 20)
     }
@@ -197,12 +225,14 @@ pub mod pressure2 {
 
 /// Pressure with `2 kPa/bit` resolution (`0..=500 kPa`).
 pub mod pressure3 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u16> {
         let raw = crate::classify_u8(value).ok()?;
         Some(u16::from(raw) * 2)
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn enc(value: Option<u16>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| (v.min(500) / 2) as u8)
     }
@@ -213,12 +243,14 @@ pub mod pressure4 {
     const OFFSET_SCALED: i32 = 250 * 128;
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<i16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(((i32::from(raw) - OFFSET_SCALED) / 128) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             let clamped = i32::from(v.clamp(-250, 251));
@@ -229,11 +261,13 @@ pub mod pressure4 {
 
 /// Pressure with `1/256 MPa/bit` resolution (`0..=250 MPa`).
 pub mod pressure5 {
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(raw >> 8)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             (v.min(250) << 8).to_le_bytes()
@@ -243,11 +277,13 @@ pub mod pressure5 {
 
 /// Pressure with `0.5 kPa/bit` (`1/2`) resolution (`0..=125 kPa`).
 pub mod pressure6 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         let raw = crate::classify_u8(value).ok()?;
         Some(raw >> 1)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(125) << 1)
     }
@@ -257,11 +293,13 @@ pub mod pressure6 {
 pub mod liquid_fuel_usage {
     const MAX_LITERS: u32 = 0xFAFF_FFFF >> 1;
 
+    #[must_use]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
         let raw = crate::classify_u32(value).ok()?;
         Some(raw >> 1)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u32>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             (v.min(MAX_LITERS) << 1).to_le_bytes()
@@ -273,12 +311,14 @@ pub mod liquid_fuel_usage {
 pub mod distance5m {
     const MAX_RAW: u64 = 0xFAFF_FFFF;
 
+    #[must_use]
     pub fn dec(value: [u8; 4]) -> Option<u64> {
         let raw = crate::classify_u32(value).ok()?;
         Some(u64::from(raw) * 5)
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn enc(value: Option<u64>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             ((v / 5).min(MAX_RAW) as u32).to_le_bytes()
@@ -290,11 +330,13 @@ pub mod distance5m {
 pub mod distance {
     const MAX_KM: u32 = 0xFAFF_FFFF >> 3;
 
+    #[must_use]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
         let raw = crate::classify_u32(value).ok()?;
         Some(raw >> 3)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u32>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             (v.min(MAX_KM) << 3).to_le_bytes()
@@ -304,11 +346,13 @@ pub mod distance {
 
 /// Linear velocity `SAEvl02` (`1/256 km/h` per bit, `0..=250 km/h`).
 pub mod velocity_linear2 {
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(raw >> 8)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             (v.min(250) << 8).to_le_bytes()
@@ -320,11 +364,13 @@ pub mod velocity_linear2 {
 pub mod time {
     const MAX_HOURS: u32 = 0xFAFF_FFFF / 20;
 
+    #[must_use]
     pub fn dec(value: [u8; 4]) -> Option<u32> {
         let raw = crate::classify_u32(value).ok()?;
         Some(raw / 20)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u32>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             (v.min(MAX_HOURS) * 20).to_le_bytes()
@@ -335,12 +381,14 @@ pub mod time {
 /// Local minute offset (`1 min/bit`, `-125..=125`).
 pub mod minute_offset {
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: u8) -> Option<i8> {
         let raw = crate::classify_u8(value).ok()?;
         Some((i16::from(raw) - 125) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
             (i16::from(v.clamp(-125, 125)) + 125) as u8
@@ -351,12 +399,14 @@ pub mod minute_offset {
 /// Local hour offset (`1 h/bit`, `-125..=125`).
 pub mod hour_offset {
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: u8) -> Option<i8> {
         let raw = crate::classify_u8(value).ok()?;
         Some((i16::from(raw) - 125) as i8)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
             (i16::from(v.clamp(-125, 125)) + 125) as u8
@@ -366,10 +416,12 @@ pub mod hour_offset {
 
 /// Component / service ID (`0..=250`).
 pub mod id {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         crate::classify_u8(value).ok()
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
     }
@@ -377,10 +429,12 @@ pub mod id {
 
 /// Linear velocity with 1 km/h per bit resolution (`0..=250` km/h, `SAEvl04`), e.g. SPN 86.
 pub mod velocity_1kmh {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u8> {
         crate::classify_u8(value).ok()
     }
 
+    #[must_use]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
     }
@@ -390,12 +444,14 @@ pub mod velocity_1kmh {
 pub mod revolutions {
     const MAX_RAW: u64 = 0xFAFF_FFFF;
 
+    #[must_use]
     pub fn dec(value: [u8; 4]) -> Option<u64> {
         let raw = crate::classify_u32(value).ok()?;
         Some(u64::from(raw) * 1000)
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn enc(value: Option<u64>) -> [u8; 4] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 4], |v| {
             let raw = (v.saturating_add(500) / 1000).min(MAX_RAW) as u32;
@@ -408,12 +464,14 @@ pub mod revolutions {
 pub mod gear_ratio {
     const MAX_RATIO: f32 = 64.255;
 
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<f32> {
         let raw = crate::classify_u16(value).ok()?;
         Some(f32::from(raw) * 0.001)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<f32>) -> [u8; 2] {
         match value {
             Some(v) if v.is_finite() => {
@@ -428,12 +486,14 @@ pub mod gear_ratio {
 
 /// Pressure with `16 kPa/bit` resolution (`0..=4000 kPa`).
 pub mod pressure16 {
+    #[must_use]
     pub fn dec(value: u8) -> Option<u16> {
         let raw = crate::classify_u8(value).ok()?;
         Some(u16::from(raw) * 16)
     }
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn enc(value: Option<u16>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| (v.min(4000) / 16) as u8)
     }
@@ -441,11 +501,13 @@ pub mod pressure16 {
 
 /// Compass bearing / angle with `1/128 deg/bit` resolution (`0..=501 deg`), e.g. SPN 165.
 pub mod bearing_deg {
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<u16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(raw >> 7)
     }
 
+    #[must_use]
     pub fn enc(value: Option<u16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             (v.min(501) << 7).to_le_bytes()
@@ -458,12 +520,14 @@ pub mod pitch_deg {
     const OFFSET_SCALED: i32 = 200 * 128;
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<i16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(((i32::from(raw) - OFFSET_SCALED) / 128) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             let clamped = i32::from(v.clamp(-200, 301));
@@ -477,17 +541,214 @@ pub mod altitude_m {
     const OFFSET_SCALED: i32 = 2500 * 8;
 
     #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
     pub fn dec(value: [u8; 2]) -> Option<i16> {
         let raw = crate::classify_u16(value).ok()?;
         Some(((i32::from(raw) - OFFSET_SCALED) / 8) as i16)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
     pub fn enc(value: Option<i16>) -> [u8; 2] {
         value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
             let clamped = i32::from(v.clamp(-2500, 5531));
             (((clamped + 2500) * 8) as u16).to_le_bytes()
         })
+    }
+}
+
+/// Weight with `0.5 kg/bit` (`1/2`) resolution (`0..=32_127 kg`), e.g. SPN 582 Axle Weight.
+pub mod weight_half_kg {
+    #[must_use]
+    pub fn dec(value: [u8; 2]) -> Option<u16> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(raw >> 1)
+    }
+
+    #[must_use]
+    pub fn enc(value: Option<u16>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            (v.min(32_127) << 1).to_le_bytes()
+        })
+    }
+}
+
+/// Weight with `2 kg/bit` resolution (`0..=128_510 kg`), e.g. SPN 180 Trailer Weight / SPN 181 Cargo Weight.
+pub mod weight_2kg {
+    #[must_use]
+    pub fn dec(value: [u8; 2]) -> Option<u32> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(u32::from(raw) * 2)
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    #[must_use]
+    pub fn enc(value: Option<u32>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            ((v.min(128_510) / 2) as u16).to_le_bytes()
+        })
+    }
+}
+
+/// Relative wheel speed with `1/16 km/h` per bit resolution and `-7.8125 km/h` offset
+/// (`-7.8125..=+7.8125 km/h`), e.g. SPNs 905–910 in EBC2.
+pub mod relative_wheel_speed {
+    #[must_use]
+    pub fn dec(value: u8) -> Option<f32> {
+        let raw = crate::classify_u8(value).ok()?;
+        Some((f32::from(raw) - 125.0) * 0.0625)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
+    pub fn enc(value: Option<f32>) -> u8 {
+        match value {
+            Some(v) if v.is_finite() => {
+                let clamped = v.clamp(-7.8125, 7.8125);
+                ((clamped * 16.0 + 125.5) as u8).min(250)
+            }
+            _ => crate::PDU_NOT_AVAILABLE,
+        }
+    }
+}
+
+/// Service distance with `5 km/bit` resolution and `-160_635 km` offset (`-160_635..=+160_640 km`),
+/// e.g. SPN 914 in SERV (PGN 65216).
+pub mod service_distance_km {
+    const OFFSET_KM: i32 = 160_635;
+
+    #[must_use]
+    pub fn dec(value: [u8; 2]) -> Option<i32> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(i32::from(raw) * 5 - OFFSET_KM)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
+    pub fn enc(value: Option<i32>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            let clamped = v.clamp(-OFFSET_KM, 160_640);
+            (((clamped + OFFSET_KM) / 5) as u16).to_le_bytes()
+        })
+    }
+}
+
+/// Service delay (operational time) with `1 hr/bit` resolution and `-32_127 hr` offset
+/// (`-32_127..=+32_128 hr`), e.g. SPN 915 in SERV (PGN 65216).
+pub mod service_delay_hr {
+    const OFFSET_HR: i32 = 32_127;
+
+    #[must_use]
+    pub fn dec(value: [u8; 2]) -> Option<i32> {
+        let raw = crate::classify_u16(value).ok()?;
+        Some(i32::from(raw) - OFFSET_HR)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[must_use]
+    pub fn enc(value: Option<i32>) -> [u8; 2] {
+        value.map_or([crate::PDU_NOT_AVAILABLE; 2], |v| {
+            let clamped = v.clamp(-OFFSET_HR, 32_128);
+            ((clamped + OFFSET_HR) as u16).to_le_bytes()
+        })
+    }
+}
+
+/// Lossless integer fixed-point & [`crate::Signal`] decoders for fractional SAE J1939 SLOTs.
+///
+/// Unlike the truncated whole-unit `Option<T>` decoders, these helpers:
+/// - Preserve the distinction between `Signal::Valid`, `Signal::Error` (`0xFE`),
+///   `Signal::OutOfRange` (`0xFB..=0xFD`), and `Signal::NotAvailable` (`0xFF`).
+/// - Preserve full fractional sensor resolution in milli-units using exact integer math
+///   (zero floating-point operations).
+pub mod precision {
+    use crate::{Signal, classify_u8, classify_u16};
+
+    /// Rotational velocity (`0.125 rpm/bit`) in **milli-RPM** (`0..=8_031_875 mRPM`, exact).
+    #[must_use]
+    pub const fn rotational_velocity_milli_rpm(bytes: [u8; 2]) -> Signal<u32> {
+        match classify_u16(bytes) {
+            Signal::Valid(raw) => Signal::Valid(raw as u32 * 125),
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
+    }
+
+    /// 16-bit temperature (`0.03125 °C/bit`, offset `-273 °C`) in **milli-°C**
+    /// (`-273_000..=1_734_968 m°C`).
+    #[must_use]
+    pub const fn temperature_milli_c(bytes: [u8; 2]) -> Signal<i32> {
+        match classify_u16(bytes) {
+            Signal::Valid(raw) => {
+                // 0.03125 °C = 1000 / 32 m°C = 125 / 4 m°C; exact in i64 before dividing by 4.
+                let scaled = (raw as i64 - 273 * 32) * 125;
+                #[allow(clippy::cast_possible_truncation)]
+                Signal::Valid((scaled / 4) as i32)
+            }
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
+    }
+
+    /// Linear velocity (`1/256 km/h` per bit) in **milli-km/h** (`0..=250_996 mkm/h`).
+    #[must_use]
+    pub const fn velocity_milli_kmh(bytes: [u8; 2]) -> Signal<u32> {
+        match classify_u16(bytes) {
+            Signal::Valid(raw) => Signal::Valid((raw as u32 * 1000) / 256),
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
+    }
+
+    /// Electrical potential (`0.05 V/bit`) in **millivolts** (`0..=3_212_750 mV`, exact).
+    #[must_use]
+    pub const fn voltage_milli_v(bytes: [u8; 2]) -> Signal<u32> {
+        match classify_u16(bytes) {
+            Signal::Valid(raw) => Signal::Valid(raw as u32 * 50),
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
+    }
+
+    /// Percentage / position level (`0.4 %/bit`) in **tenths of a percent** (`0..=1000`, i.e. `0.0..=100.0%`, exact).
+    #[must_use]
+    pub const fn position_level_deci_percent(byte: u8) -> Signal<u16> {
+        match classify_u8(byte) {
+            Signal::Valid(raw) => Signal::Valid(raw as u16 * 4),
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
+    }
+
+    /// 16-bit pressure (`1/128 kPa/bit`, offset `-250 kPa`) in **Pa** (`-250_000..=251_992 Pa`).
+    #[must_use]
+    pub const fn pressure4_pa(bytes: [u8; 2]) -> Signal<i32> {
+        match classify_u16(bytes) {
+            Signal::Valid(raw) => {
+                let scaled = (raw as i64 - 250 * 128) * 1000;
+                #[allow(clippy::cast_possible_truncation)]
+                Signal::Valid((scaled / 128) as i32)
+            }
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
+    }
+
+    /// Altitude (`0.125 m/bit`, offset `-2500 m`) in **millimeters** (`-2_500_000..=5_531_875 mm`, exact).
+    #[must_use]
+    pub const fn altitude_mm(bytes: [u8; 2]) -> Signal<i32> {
+        match classify_u16(bytes) {
+            Signal::Valid(raw) => Signal::Valid((raw as i32 - 2500 * 8) * 125),
+            Signal::Error => Signal::Error,
+            Signal::NotAvailable => Signal::NotAvailable,
+            Signal::OutOfRange => Signal::OutOfRange,
+        }
     }
 }
 
@@ -847,5 +1108,134 @@ mod tests {
         assert_eq!(altitude_m::dec(altitude_m::enc(Some(9999))), Some(5531));
         assert_eq!(altitude_m::dec(altitude_m::enc(Some(-9999))), Some(-2500));
         assert_eq!(altitude_m::dec([0x00, 0xFE]), None);
+    }
+
+    #[test]
+    fn weight_wheel_speed_and_service_slots_roundtrip() {
+        assert_eq!(
+            weight_half_kg::dec(weight_half_kg::enc(Some(11_500))),
+            Some(11_500)
+        );
+        assert_eq!(
+            weight_half_kg::dec(weight_half_kg::enc(Some(40_000))),
+            Some(32_127)
+        );
+        assert_eq!(weight_half_kg::dec([0x00, 0xFE]), None);
+        assert_eq!(weight_half_kg::dec(weight_half_kg::enc(None)), None);
+
+        assert_eq!(weight_2kg::dec(weight_2kg::enc(Some(36_000))), Some(36_000));
+        assert_eq!(
+            weight_2kg::dec(weight_2kg::enc(Some(200_000))),
+            Some(128_510)
+        );
+        assert_eq!(weight_2kg::dec([0x00, 0xFF]), None);
+
+        let rws = relative_wheel_speed::dec(relative_wheel_speed::enc(Some(-2.5)))
+            .expect("valid relative wheel speed");
+        assert!((rws - (-2.5)).abs() < 0.001);
+        assert_eq!(
+            relative_wheel_speed::dec(relative_wheel_speed::enc(Some(0.0))),
+            Some(0.0)
+        );
+        assert_eq!(
+            relative_wheel_speed::enc(Some(f32::NAN)),
+            crate::PDU_NOT_AVAILABLE
+        );
+        assert_eq!(relative_wheel_speed::dec(0xFE), None);
+
+        assert_eq!(
+            service_distance_km::dec(service_distance_km::enc(Some(-500))),
+            Some(-500)
+        );
+        assert_eq!(
+            service_distance_km::dec(service_distance_km::enc(Some(25_000))),
+            Some(25_000)
+        );
+        assert_eq!(service_distance_km::dec([0x00, 0xFE]), None);
+
+        assert_eq!(
+            service_delay_hr::dec(service_delay_hr::enc(Some(-100))),
+            Some(-100)
+        );
+        assert_eq!(
+            service_delay_hr::dec(service_delay_hr::enc(Some(500))),
+            Some(500)
+        );
+        assert_eq!(service_delay_hr::dec([0x00, 0xFE]), None);
+    }
+
+    #[test]
+    fn precision_fixed_point_lossless_and_signal_states() {
+        use crate::Signal;
+
+        // 1500.375 RPM = raw 12003 (0.125 rpm/bit) -> exact 1_500_375 mRPM
+        assert_eq!(
+            precision::rotational_velocity_milli_rpm(12_003u16.to_le_bytes()),
+            Signal::Valid(1_500_375)
+        );
+        assert_eq!(
+            precision::rotational_velocity_milli_rpm([0x00, 0xFE]),
+            Signal::Error
+        );
+        assert_eq!(
+            precision::rotational_velocity_milli_rpm([0x00, 0xFB]),
+            Signal::OutOfRange
+        );
+        assert_eq!(
+            precision::rotational_velocity_milli_rpm([0xFF, 0xFF]),
+            Signal::NotAvailable
+        );
+
+        // 25.5 °C = raw (25 + 273) * 32 + 16 = 9552 -> exact 25_500 m°C
+        assert_eq!(
+            precision::temperature_milli_c(9_552u16.to_le_bytes()),
+            Signal::Valid(25_500)
+        );
+        // -40.0 °C = raw (273 - 40) * 32 = 7456 -> exact -40_000 m°C
+        assert_eq!(
+            precision::temperature_milli_c(7_456u16.to_le_bytes()),
+            Signal::Valid(-40_000)
+        );
+        assert_eq!(precision::temperature_milli_c([0x00, 0xFE]), Signal::Error);
+
+        // 80.5 km/h = raw 80 * 256 + 128 = 20608 -> 80_500 mkm/h
+        assert_eq!(
+            precision::velocity_milli_kmh(20_608u16.to_le_bytes()),
+            Signal::Valid(80_500)
+        );
+        assert_eq!(
+            precision::velocity_milli_kmh([0xFF, 0xFF]),
+            Signal::NotAvailable
+        );
+
+        // 24.35 V = raw 487 -> 24_350 mV
+        assert_eq!(
+            precision::voltage_milli_v(487u16.to_le_bytes()),
+            Signal::Valid(24_350)
+        );
+        assert_eq!(precision::voltage_milli_v([0x00, 0xFC]), Signal::OutOfRange);
+
+        // 62.4% = raw 156 -> 624 deci-%
+        assert_eq!(
+            precision::position_level_deci_percent(156),
+            Signal::Valid(624)
+        );
+        assert_eq!(precision::position_level_deci_percent(0xFE), Signal::Error);
+        assert_eq!(
+            precision::position_level_deci_percent(0xFF),
+            Signal::NotAvailable
+        );
+
+        // +12.5 kPa = raw (250 + 12) * 128 + 64 = 33600 -> 12_500 Pa
+        assert_eq!(
+            precision::pressure4_pa(33_600u16.to_le_bytes()),
+            Signal::Valid(12_500)
+        );
+
+        // 100.375 m = raw (2500 + 100) * 8 + 3 = 20803 -> 100_375 mm
+        assert_eq!(
+            precision::altitude_mm(20_803u16.to_le_bytes()),
+            Signal::Valid(100_375)
+        );
     }
 }

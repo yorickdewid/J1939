@@ -17,10 +17,14 @@ include = ["src/**/*", "examples/**/*", "CHANGELOG.md", "LICENSE", "README.md"]
 [features]
 default = ["chrono"]
 serde = ["dep:serde"]
+embedded-can = ["dep:embedded-can"]
+defmt = ["dep:defmt"]
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, optional = true }
 serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+embedded-can = { version = "0.4", optional = true }
+defmt = { version = "1", optional = true }
 
 [lints.rust]
 unsafe_code = "deny"

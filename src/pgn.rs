@@ -3,6 +3,7 @@ use crate::PGN_MAX_LENGTH;
 /// Parameter group number.
 #[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum PGN {
     /// TSC1 - Torque/Speed Control 1.
     TorqueSpeedControl1,
@@ -42,12 +43,18 @@ pub enum PGN {
     CabIlluminationMessage,
     /// XFER - Transfer.
     Transfer,
+    /// ERC1 - Electronic Retarder Controller 1.
+    ElectronicRetarderController1,
     /// EEC2 - Electronic Engine Controller 2.
     ElectronicEngineController2,
     /// EEC1 - Electronic Engine Controller 1.
     ElectronicEngineController1,
     /// ETC2 Electronic Transmission Controller 2
     ElectronicTransmissionController2,
+    /// HRLFC - High Resolution Fuel Consumption (Liquid).
+    HighResolutionFuelConsumption,
+    /// ECUID - ECU Identification Information.
+    ECUIdentificationInformation,
     /// TI1 - TANK Information 1.
     TANKInformation1,
     /// TCO1 - Tachograph.
@@ -58,6 +65,10 @@ pub enum PGN {
     FanDrive,
     /// EEC4 - Electronic Engine Controller 4.
     ElectronicEngineController4,
+    /// EBC2 - Wheel Speed Information.
+    WheelSpeedInformation,
+    /// SERV - Service Information.
+    ServiceInformation,
     /// DM1 - Diagnostic Message 1 - Active Diagnostics Trouble Codes.
     DiagnosticMessage1,
     /// DM2 - Diagnostic Message 2 - Previously Active Diagnostics Trouble Codes.
@@ -66,6 +77,8 @@ pub enum PGN {
     DiagnosticMessage3,
     /// DM4 - Diagnostic Message 4 - Freeze Frame Parameters.
     DiagnosticMessage4,
+    /// DM5 - Diagnostic Message 5 - Diagnostic Readiness 1.
+    DiagnosticMessage5,
     /// DM11 - Diagnostic Message 11 - Diagnostics Data Clear of Active DTCs.
     DiagnosticMessage11,
     /// DM12 - Emission Related Active DTCs.
@@ -218,20 +231,27 @@ impl From<u32> for PGN {
             60_416 => PGN::TransportProtocolConnectionManagement,
             60_928 => PGN::AddressClaimed,
             61_184 => PGN::ProprietaryA,
+            61_440 => PGN::ElectronicRetarderController1,
             61_441 => PGN::ElectronicBrakeController1,
             61_442 => PGN::ElectronicTransmissionController1,
             61_443 => PGN::ElectronicEngineController2,
             61_444 => PGN::ElectronicEngineController1,
             61_445 => PGN::ElectronicTransmissionController2,
+            64_777 => PGN::HighResolutionFuelConsumption,
+            64_965 => PGN::ECUIdentificationInformation,
             65_110 => PGN::TANKInformation1,
             65_132 => PGN::Tachograph,
             65_201 => PGN::ECUHistory,
             65_213 => PGN::FanDrive,
             65_214 => PGN::ElectronicEngineController4,
+            65_215 => PGN::WheelSpeedInformation,
+            65_216 => PGN::ServiceInformation,
+            65_217 => PGN::HighResolutionVehicleDistance,
             65_226 => PGN::DiagnosticMessage1,
             65_227 => PGN::DiagnosticMessage2,
             65_228 => PGN::DiagnosticMessage3,
             65_229 => PGN::DiagnosticMessage4,
+            65_230 => PGN::DiagnosticMessage5,
             65_235 => PGN::DiagnosticMessage11,
             65_236 => PGN::DiagnosticMessage12,
             65_240 => PGN::CommandedAddress,
@@ -241,7 +261,6 @@ impl From<u32> for PGN {
             65_244 => PGN::IdleOperation,
             65_247 => PGN::ElectronicEngineController3,
             65_248 => PGN::VehicleDistance,
-            65_217 => PGN::HighResolutionVehicleDistance,
             65_251 => PGN::EngineConfiguration,
             65_252 => PGN::Shutdown,
             65_253 => PGN::EngineHoursRevolutions,
@@ -305,20 +324,27 @@ impl From<PGN> for u32 {
             PGN::TransportProtocolConnectionManagement => 60_416,
             PGN::AddressClaimed => 60_928,
             PGN::ProprietaryA => 61_184,
+            PGN::ElectronicRetarderController1 => 61_440,
             PGN::ElectronicBrakeController1 => 61_441,
             PGN::ElectronicTransmissionController1 => 61_442,
             PGN::ElectronicEngineController1 => 61_444,
             PGN::ElectronicEngineController2 => 61_443,
             PGN::ElectronicTransmissionController2 => 61_445,
+            PGN::HighResolutionFuelConsumption => 64_777,
+            PGN::ECUIdentificationInformation => 64_965,
             PGN::TANKInformation1 => 65_110,
             PGN::Tachograph => 65_132,
             PGN::ECUHistory => 65_201,
             PGN::FanDrive => 65_213,
             PGN::ElectronicEngineController4 => 65_214,
+            PGN::WheelSpeedInformation => 65_215,
+            PGN::ServiceInformation => 65_216,
+            PGN::HighResolutionVehicleDistance => 65_217,
             PGN::DiagnosticMessage1 => 65_226,
             PGN::DiagnosticMessage2 => 65_227,
             PGN::DiagnosticMessage3 => 65_228,
             PGN::DiagnosticMessage4 => 65_229,
+            PGN::DiagnosticMessage5 => 65_230,
             PGN::DiagnosticMessage11 => 65_235,
             PGN::DiagnosticMessage12 => 65_236,
             PGN::CommandedAddress => 65_240,
@@ -328,7 +354,6 @@ impl From<PGN> for u32 {
             PGN::IdleOperation => 65_244,
             PGN::ElectronicEngineController3 => 65_247,
             PGN::VehicleDistance => 65_248,
-            PGN::HighResolutionVehicleDistance => 65_217,
             PGN::EngineConfiguration => 65_251,
             PGN::Shutdown => 65_252,
             PGN::EngineHoursRevolutions => 65_253,
