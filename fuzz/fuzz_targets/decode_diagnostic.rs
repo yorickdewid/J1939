@@ -1,7 +1,7 @@
 #![no_main]
 
 use j1939::diagnostic::{
-    DiagnosticMessage, DiagnosticTroubleCode, FailureModeIdentifier, Message1,
+    DiagnosticMessage, DiagnosticReadiness1, DiagnosticTroubleCode, FailureModeIdentifier, Message1,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -22,6 +22,10 @@ fuzz_target!(|data: &[u8]| {
 
     if let Ok(m1) = Message1::try_from_pdu(data) {
         let _ = m1.to_pdu();
+    }
+
+    if let Ok(dm5) = DiagnosticReadiness1::try_from_pdu(data) {
+        let _ = dm5.to_pdu();
     }
 
     if let Ok(dtc) = DiagnosticTroubleCode::try_from_bytes(data) {

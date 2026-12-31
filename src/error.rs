@@ -1,6 +1,7 @@
 /// Error returned when decoding a J1939 PDU or frame payload fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum DecodeError {
     /// The input slice was shorter than required for this message type.
     InvalidLength {
@@ -47,6 +48,7 @@ impl core::error::Error for DecodeError {}
 /// protocol indicators (`Error`, `NotAvailable`, and `OutOfRange` / reserved).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Signal<T> {
     /// Signal is within the valid SAE J1939 operational range.
     Valid(T),

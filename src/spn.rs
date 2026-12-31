@@ -5,6 +5,7 @@ use crate::{DecodeError, PDU_NOT_AVAILABLE, slots};
 //
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TimeDate {
     /// Year.
     pub year: i32,
@@ -131,6 +132,7 @@ impl core::fmt::Display for TimeDate {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum EngineTorqueMode {
     NoRequest,
     AcceleratorPedal,
@@ -191,6 +193,7 @@ impl EngineTorqueMode {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum EngineStarterMode {
     StartNotRequested,
     StarterActiveGearNotEngaged,
@@ -248,6 +251,7 @@ impl EngineStarterMode {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ElectronicEngineController1Message {
     /// Engine Torque Mode - SPN 899.
     pub engine_torque_mode: Option<EngineTorqueMode>,
@@ -310,6 +314,40 @@ impl ElectronicEngineController1Message {
             PDU_NOT_AVAILABLE,
         ]
     }
+
+    /// Decode SPN 2432 (Engine Demand - Percent Torque, byte 8 / `pdu[7]`, `1%/bit`, `-125..=125%`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn engine_demand_percent_torque_from_pdu(pdu: &[u8]) -> Result<Option<i8>, DecodeError> {
+        let Some(&b7) = pdu.get(7) else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(slots::position_level2::dec(b7))
+    }
+
+    /// Decode SPN 4154 (Actual Engine - Percent Torque High Resolution, byte 1 upper nibble,
+    /// `0.125%/bit` in eighths of a percent, `0..=7`; `None` for error/N/A).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` is empty.
+    pub fn actual_torque_high_res_from_pdu(pdu: &[u8]) -> Result<Option<u8>, DecodeError> {
+        let Some(&b0) = pdu.first() else {
+            return Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: 0,
+            });
+        };
+        let nibble = b0 >> 4;
+        if nibble <= 7 {
+            Ok(Some(nibble))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 impl core::fmt::Display for ElectronicEngineController1Message {
@@ -332,6 +370,7 @@ impl core::fmt::Display for ElectronicEngineController1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ElectronicEngineController2Message {
     /// Switch signal which indicates the state of the accelerator pedal 1 low
     /// idle switch.
@@ -402,6 +441,37 @@ impl ElectronicEngineController2Message {
             PDU_NOT_AVAILABLE,
         ]
     }
+
+    /// Decode SPN 29 (Accelerator Pedal Position 2, byte 5 / `pdu[4]`, `0.4%/bit`, `0..=100%`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 5 bytes.
+    pub fn accelerator_pedal_position2_from_pdu(pdu: &[u8]) -> Result<Option<u8>, DecodeError> {
+        let Some(&b4) = pdu.get(4) else {
+            return Err(DecodeError::InvalidLength {
+                expected: 5,
+                actual: pdu.len(),
+            });
+        };
+        Ok(slots::position_level::dec(b4))
+    }
+
+    /// Decode SPN 3357 (Actual Maximum Available Engine - Percent Torque, byte 7 / `pdu[6]`,
+    /// `0.4%/bit`, `0..=100%`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
+    pub fn actual_max_available_percent_torque_from_pdu(
+        pdu: &[u8],
+    ) -> Result<Option<u8>, DecodeError> {
+        let Some(&b6) = pdu.get(6) else {
+            return Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: pdu.len(),
+            });
+        };
+        Ok(slots::position_level::dec(b6))
+    }
 }
 
 impl core::fmt::Display for ElectronicEngineController2Message {
@@ -425,6 +495,7 @@ impl core::fmt::Display for ElectronicEngineController2Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ElectronicEngineController3Message {
     /// The calculated torque that indicates the amount of torque required by
     /// the basic engine itself added by the loss torque of accessories.
@@ -504,6 +575,7 @@ impl core::fmt::Display for ElectronicEngineController3Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum OverrideControlMode {
     OverrideDisabled,
     SpeedControl,
@@ -536,6 +608,7 @@ impl OverrideControlMode {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum RequestedSpeedControlCondition {
     TransientOptimizedDriveLineDisengaged,
     StabilityOptimizedDriveLineDisengaged,
@@ -568,6 +641,7 @@ impl RequestedSpeedControlCondition {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum OverrideControlModePriority {
     HighestPriority,
     HighPriority,
@@ -600,6 +674,7 @@ impl OverrideControlModePriority {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TorqueSpeedControl1Message {
     /// Override control mode - SPN 695
     pub override_control_mode: OverrideControlMode,
@@ -666,6 +741,61 @@ impl TorqueSpeedControl1Message {
             PDU_NOT_AVAILABLE,
         ]
     }
+
+    /// Compute the SAE J1939-71 SPN 4207 TSC1 message checksum (`0..=7`) for bytes `0..7`,
+    /// 4-bit rolling counter `counter` (SPN 4206, valid `0..=7`), and the 29-bit CAN [`crate::Id`].
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub const fn compute_checksum(id: crate::Id, pdu: &[u8; 8], counter: u8) -> u8 {
+        let id_bytes = id.as_raw().to_le_bytes();
+        let sum = (pdu[0] as u32)
+            + (pdu[1] as u32)
+            + (pdu[2] as u32)
+            + (pdu[3] as u32)
+            + (pdu[4] as u32)
+            + (pdu[5] as u32)
+            + (pdu[6] as u32)
+            + ((counter & 0x0F) as u32)
+            + (id_bytes[0] as u32)
+            + (id_bytes[1] as u32)
+            + (id_bytes[2] as u32)
+            + (id_bytes[3] as u32);
+        ((((sum >> 6) & 0x03) + (sum >> 3) + sum) & 0x07) as u8
+    }
+
+    /// Encode this TSC1 message into an 8-byte PDU with byte 8 populated with
+    /// SPN 4206 (`counter & 0x07`) and SPN 4207 (SAE J1939-71 checksum).
+    #[must_use]
+    pub fn to_pdu_with_checksum(&self, id: crate::Id, counter: u8) -> [u8; 8] {
+        let mut pdu = self.to_pdu();
+        let ctr = counter & 0x07;
+        let checksum = Self::compute_checksum(id, &pdu, ctr);
+        pdu[7] = (checksum << 4) | ctr;
+        pdu
+    }
+
+    /// Verify the SAE J1939-71 SPN 4207 checksum in byte 8 of a TSC1 PDU, returning the
+    /// 4-bit message counter (SPN 4206) if valid.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes, or
+    /// [`DecodeError::InvalidData`] if the checksum does not match.
+    pub fn verify_checksum(id: crate::Id, pdu: &[u8]) -> Result<u8, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        let counter = b7 & 0x0F;
+        let received_checksum = b7 >> 4;
+        let expected = Self::compute_checksum(id, &[b0, b1, b2, b3, b4, b5, b6, b7], counter);
+        if received_checksum == expected {
+            Ok(counter)
+        } else {
+            Err(DecodeError::InvalidData)
+        }
+    }
 }
 
 impl core::fmt::Display for TorqueSpeedControl1Message {
@@ -688,6 +818,7 @@ impl core::fmt::Display for TorqueSpeedControl1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct AmbientConditionsMessage {
     /// Barometric pressure.
     pub barometric_pressure: Option<u8>,
@@ -769,6 +900,7 @@ impl core::fmt::Display for AmbientConditionsMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct VehiclePositionMessage {
     /// Latitude (degrees, -210.0 to +211.1081215).
     pub latitude: Option<f64>,
@@ -860,6 +992,7 @@ impl core::fmt::Display for VehiclePositionMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct FuelEconomyMessage {
     /// Amount of fuel consumed by engine per unit of time.
     pub fuel_rate: Option<f32>,
@@ -964,6 +1097,7 @@ impl core::fmt::Display for FuelEconomyMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EngineFluidLevelPressure1Message {
     /// Gage pressure of fuel in system as delivered from supply pump to the injection pump.
     pub fuel_delivery_pressure: Option<u16>,
@@ -1054,6 +1188,7 @@ impl core::fmt::Display for EngineFluidLevelPressure1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct FuelConsumptionMessage {
     /// Fuel consumed during all or part of a journey.
     pub trip_fuel: Option<u32>,
@@ -1123,6 +1258,7 @@ impl core::fmt::Display for FuelConsumptionMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct VehicleDistanceMessage {
     /// Distance traveled during all or part of a journey.
     pub trip_distance: Option<u32>,
@@ -1192,6 +1328,7 @@ impl core::fmt::Display for VehicleDistanceMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ECUHistoryMessage {
     /// Total distance accumulated over the life of the ECU. When the ECU is replaced this value
     /// shall be reset.
@@ -1252,6 +1389,7 @@ impl ECUHistoryMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HighResolutionVehicleDistanceMessage {
     /// Accumulated distance traveled by the vehicle during its operation (meters).
     pub total_vehicle_distance_m: Option<u64>,
@@ -1321,6 +1459,7 @@ impl core::fmt::Display for HighResolutionVehicleDistanceMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum DriverWorkingState {
     RestSleeping,
     DriverAvailableShortBreak,
@@ -1355,6 +1494,7 @@ impl DriverWorkingState {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum DriverTimeRelatedStates {
     NormalNoLimits,
     Limit1_15minBefore4_5h,
@@ -1401,6 +1541,7 @@ impl DriverTimeRelatedStates {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TachographMessage {
     pub driver1_working_state: Option<DriverWorkingState>, // SPN 1612 (3 bits) at 1.1
     pub driver2_working_state: Option<DriverWorkingState>, // SPN 1613 (3 bits) at 1.4
@@ -1533,6 +1674,7 @@ impl core::fmt::Display for ECUHistoryMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CabIlluminationMessage {
     /// Commanded backlight brightness level for all cab displays.
     pub illumination_brightness_percent: Option<u8>,
@@ -1597,6 +1739,7 @@ impl core::fmt::Display for CabIlluminationMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum FanDriveState {
     FanOff,
     EngineSystemGeneral,
@@ -1663,6 +1806,7 @@ impl FanDriveState {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct FanDriveMessage {
     /// Estimated fan speed as a ratio of the fan drive (current speed) to the fully
     /// engaged fan drive (maximum fan speed). A two state fan (off/on) will use 0% and 100% respectively.
@@ -1737,6 +1881,7 @@ impl core::fmt::Display for FanDriveMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ShutdownMessage {
     pub idle_shutdown_has_shutdown_engine: Option<bool>,
     pub idle_shutdown_driver_alert_mode: Option<bool>,
@@ -1849,6 +1994,7 @@ impl core::fmt::Display for ShutdownMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct PowerTakeoffInformationMessage {
     /// Temperature of lubricant in device used to transmit engine power to auxiliary equipment.
     pub power_takeoff_oil_temperature: Option<i16>,
@@ -1962,6 +2108,7 @@ impl core::fmt::Display for PowerTakeoffInformationMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EngineTemperature1Message {
     /// Temperature of liquid found in engine cooling system.
     pub engine_coolant_temperature: Option<i16>,
@@ -2049,6 +2196,7 @@ impl core::fmt::Display for EngineTemperature1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct InletExhaustConditions1Message {
     /// Exhaust back pressure as a result of particle accumulation on filter media placed in the exhaust stream.
     pub particulate_trap_inlet_pressure: Option<u8>,
@@ -2145,6 +2293,7 @@ impl core::fmt::Display for InletExhaustConditions1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ElectronicBrakeController1Message {
     /// State signal which indicates that ASR engine control has been commanded to be
     /// active. Active means that ASR actually tries to control the engine. This state signal is independent of other control commands to the
@@ -2331,6 +2480,7 @@ impl core::fmt::Display for ElectronicBrakeController1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TankInformation1Message {
     /// A special catalyst uses chemical substance to reach legal requirement for NOX emissions.
     /// This parameter indicates the level within that catalyst tank. 0 % = Empty 100% = Full.
@@ -2378,6 +2528,21 @@ impl TankInformation1Message {
             PDU_NOT_AVAILABLE,
         ]
     }
+
+    /// Decode SPN 3031 (Aftertreatment 1 Diesel Exhaust Fluid Tank Temperature, byte 2 / `pdu[1]`,
+    /// `1 °C/bit`, offset `-40 °C`, `-40..=210 °C`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 2 bytes.
+    pub fn catalyst_tank_temperature_from_pdu(pdu: &[u8]) -> Result<Option<i16>, DecodeError> {
+        let Some(&b1) = pdu.get(1) else {
+            return Err(DecodeError::InvalidLength {
+                expected: 2,
+                actual: pdu.len(),
+            });
+        };
+        Ok(slots::temperature2::dec(b1))
+    }
 }
 
 impl core::fmt::Display for TankInformation1Message {
@@ -2396,6 +2561,7 @@ impl core::fmt::Display for TankInformation1Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct VehicleElectricalPowerMessage {
     /// Net flow of electrical current into/out of the battery or batteries.
     pub net_battery_current: Option<i8>,
@@ -2479,6 +2645,7 @@ impl core::fmt::Display for VehicleElectricalPowerMessage {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EngineFluidLevelPressure2Message {
     /// The gage pressure of the engine oil in the hydraulic accumulator that powers an
     /// intensifier used for fuel injection.
@@ -2560,6 +2727,7 @@ impl core::fmt::Display for EngineFluidLevelPressure2Message {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ResetMessage {
     /// Command signal used to reset the PGNs and parameters as defined in Table `SPN988_A`.
     pub trip_group_1: Option<bool>,
@@ -2673,6 +2841,7 @@ impl core::fmt::Display for ResetMessage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum AcknowledgmentType {
     /// Positive Acknowledgment
     Positive,
@@ -2709,6 +2878,7 @@ impl AcknowledgmentType {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct AcknowledgmentMessage {
     /// Control byte indicating the type of acknowledgment.
     pub control_byte: Option<AcknowledgmentType>,
@@ -2785,6 +2955,7 @@ impl core::fmt::Display for AcknowledgmentMessage {
 /// Cruise Control States (SPN 527, 3-bit field in CCVS byte 6 bits 5–7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum CruiseControlState {
     /// 000: Off / Disabled
     OffDisabled,
@@ -2834,6 +3005,7 @@ impl CruiseControlState {
 /// Cruise Control/Vehicle Speed 1 (CCVS1, PGN 65265).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CruiseControlVehicleSpeedMessage {
     /// SPN 69: Two Speed Axle Switch.
     pub two_speed_axle_switch: Option<bool>,
@@ -2984,6 +3156,7 @@ impl core::fmt::Display for CruiseControlVehicleSpeedMessage {
 /// Dash Display 1 (DD1, PGN 65276).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct DashDisplayMessage {
     /// SPN 80: Washer Fluid Level (`%`).
     pub washer_fluid_level: Option<u8>,
@@ -3071,6 +3244,7 @@ impl core::fmt::Display for DashDisplayMessage {
 /// Engine Hours, Revolutions (HOURS, PGN 65253).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EngineHoursRevolutionsMessage {
     /// SPN 247: Engine Total Hours of Operation (`hr`).
     pub total_engine_hours: Option<u32>,
@@ -3135,6 +3309,7 @@ impl core::fmt::Display for EngineHoursRevolutionsMessage {
 /// Electronic Transmission Controller 1 (ETC1, PGN 61442).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ElectronicTransmissionController1Message {
     /// SPN 560: Transmission Driveline Engaged.
     pub driveline_engaged: Option<bool>,
@@ -3241,6 +3416,7 @@ impl core::fmt::Display for ElectronicTransmissionController1Message {
 /// Electronic Transmission Controller 2 (ETC2, PGN 61445).
 #[derive(Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ElectronicTransmissionController2Message {
     /// SPN 524: Transmission Selected Gear (`-125..=125`; negative = reverse, `0` = neutral).
     pub selected_gear: Option<i8>,
@@ -3335,6 +3511,7 @@ fn strip_trailing_padding(mut bytes: &[u8]) -> &[u8] {
 /// Vehicle Identification (VI, PGN 65260) — zero-allocation `*`-delimited ASCII VIN decoder.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct VehicleIdentificationMessage<'a> {
     /// SPN 237: Vehicle Identification Number (up to 200 ASCII characters, terminated by `*`).
     #[cfg_attr(feature = "serde", serde(borrow))]
@@ -3393,6 +3570,7 @@ impl core::fmt::Display for VehicleIdentificationMessage<'_> {
 /// Component Identification (CI, PGN 65259) — zero-allocation `*`-delimited ASCII fields.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ComponentIdentificationMessage<'a> {
     /// SPN 586: Make (up to 5 characters).
     #[cfg_attr(feature = "serde", serde(borrow))]
@@ -3475,6 +3653,7 @@ impl core::fmt::Display for ComponentIdentificationMessage<'_> {
 /// Software Identification (SOFT, PGN 65242) — zero-allocation `*`-delimited ASCII fields.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct SoftwareIdentificationMessage<'a> {
     /// SPN 965: Number of software identification fields.
     pub number_of_fields: u8,
@@ -3575,6 +3754,7 @@ impl core::fmt::Display for SoftwareIdentificationMessage<'_> {
 /// Transmission Fluids (TF, PGN 65272 / `0xFEF8`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TransmissionFluidsMessage {
     /// SPN 123: Clutch Pressure (`kPa`, `16 kPa/bit`, `0..=4000`).
     pub clutch_pressure: Option<u16>,
@@ -3664,6 +3844,7 @@ impl core::fmt::Display for TransmissionFluidsMessage {
 /// Vehicle Hours (VH, PGN 65255 / `0xFEE7`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct VehicleHoursMessage {
     /// SPN 246: Total Vehicle Hours (`hr`, `0.05 hr/bit`).
     pub total_vehicle_hours: Option<u32>,
@@ -3721,6 +3902,7 @@ impl core::fmt::Display for VehicleHoursMessage {
 /// Vehicle Direction/Speed (VDS, PGN 65256 / `0xFEE8`).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct VehicleDirectionSpeedMessage {
     /// SPN 165: Compass Bearing (`deg`, `1/128 deg/bit`, `0..=501`).
     pub compass_bearing: Option<u16>,
@@ -3784,6 +3966,722 @@ impl core::fmt::Display for VehicleDirectionSpeedMessage {
             f,
             "Bearing: {:?} deg; Nav speed: {:?} km/h; Pitch: {:?} deg; Altitude: {:?} m",
             self.compass_bearing, self.navigation_vehicle_speed, self.pitch, self.altitude
+        )
+    }
+}
+
+//
+// Idle Operation (IO, PGN 65244)
+//
+
+/// Idle Operation (IO, PGN 65244 / `0xFEDC`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct IdleOperationMessage {
+    /// SPN 235: Engine Total Idle Hours (`hr`, `0.05 hr/bit`).
+    pub total_idle_hours: Option<u32>,
+    /// SPN 236: Engine Total Idle Fuel Used (`L`, `0.5 L/bit`).
+    pub total_idle_fuel_used: Option<u32>,
+}
+
+impl IdleOperationMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[h0, h1, h2, h3, f0, f1, f2, f3, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            total_idle_hours: slots::time::dec([h0, h1, h2, h3]),
+            total_idle_fuel_used: slots::liquid_fuel_usage::dec([f0, f1, f2, f3]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("IdleOperationMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let hours = slots::time::enc(self.total_idle_hours);
+        let fuel = slots::liquid_fuel_usage::enc(self.total_idle_fuel_used);
+        [
+            hours[0], hours[1], hours[2], hours[3], fuel[0], fuel[1], fuel[2], fuel[3],
+        ]
+    }
+}
+
+impl core::fmt::Display for IdleOperationMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Total idle hours: {:?} h; Total idle fuel: {:?} L",
+            self.total_idle_hours, self.total_idle_fuel_used
+        )
+    }
+}
+
+//
+// Brakes (B, PGN 65274)
+//
+
+/// Brakes / Air Supply Pressure (B, PGN 65274 / `0xFEFA`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BrakesMessage {
+    /// SPN 116: Brake Application Pressure (`kPa`, `4 kPa/bit`, `0..=1000`).
+    pub brake_application_pressure: Option<u16>,
+    /// SPN 117: Brake Primary Pressure (`kPa`, `4 kPa/bit`, `0..=1000`).
+    pub brake_primary_pressure: Option<u16>,
+    /// SPN 118: Brake Secondary Pressure (`kPa`, `4 kPa/bit`, `0..=1000`).
+    pub brake_secondary_pressure: Option<u16>,
+    /// SPN 119: Hydraulic Retarder Pressure (`kPa`, `16 kPa/bit`, `0..=4000`).
+    pub hydraulic_retarder_pressure: Option<u16>,
+    /// SPN 120: Hydraulic Retarder Oil Temperature (`°C`, `1 °C/bit`, offset `-40`).
+    pub hydraulic_retarder_oil_temperature: Option<i16>,
+}
+
+impl BrakesMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 5 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[app, pri, sec, ret_p, ret_t, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 5,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            brake_application_pressure: slots::pressure::dec(app),
+            brake_primary_pressure: slots::pressure::dec(pri),
+            brake_secondary_pressure: slots::pressure::dec(sec),
+            hydraulic_retarder_pressure: slots::pressure16::dec(ret_p),
+            hydraulic_retarder_oil_temperature: slots::temperature2::dec(ret_t),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 5 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("BrakesMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        [
+            slots::pressure::enc(self.brake_application_pressure),
+            slots::pressure::enc(self.brake_primary_pressure),
+            slots::pressure::enc(self.brake_secondary_pressure),
+            slots::pressure16::enc(self.hydraulic_retarder_pressure),
+            slots::temperature2::enc(self.hydraulic_retarder_oil_temperature),
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+        ]
+    }
+}
+
+impl core::fmt::Display for BrakesMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Brake app: {:?} kPa; Primary: {:?} kPa; Secondary: {:?} kPa; Retarder: {:?} kPa / {:?} °C",
+            self.brake_application_pressure,
+            self.brake_primary_pressure,
+            self.brake_secondary_pressure,
+            self.hydraulic_retarder_pressure,
+            self.hydraulic_retarder_oil_temperature
+        )
+    }
+}
+
+//
+// Water in Fuel Indicator (WFI, PGN 65279)
+//
+
+/// Water in Fuel Indicator (WFI, PGN 65279 / `0xFEFF`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WaterInFuelIndicatorMessage {
+    /// SPN 97: Water in Fuel Indicator 1 (`true` = water detected).
+    pub water_in_fuel_indicator_1: Option<bool>,
+    /// SPN 6301: Water in Fuel Indicator 2 (`true` = water detected).
+    pub water_in_fuel_indicator_2: Option<bool>,
+}
+
+impl WaterInFuelIndicatorMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` is empty.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: 0,
+            });
+        };
+        Ok(Self {
+            water_in_fuel_indicator_1: slots::bool_from_value(b0),
+            water_in_fuel_indicator_2: slots::bool_from_value(b0 >> 2),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` is empty.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("WaterInFuelIndicatorMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        [
+            slots::bool_to_value(self.water_in_fuel_indicator_1)
+                | (slots::bool_to_value(self.water_in_fuel_indicator_2) << 2)
+                | 0xF0,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+            PDU_NOT_AVAILABLE,
+        ]
+    }
+}
+
+impl core::fmt::Display for WaterInFuelIndicatorMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Water in fuel 1: {:?}; Water in fuel 2: {:?}",
+            self.water_in_fuel_indicator_1, self.water_in_fuel_indicator_2
+        )
+    }
+}
+
+//
+// Vehicle Weight (VW, PGN 65258)
+//
+
+/// Vehicle Weight (VW, PGN 65258 / `0xFEEA`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct VehicleWeightMessage {
+    /// SPN 928: Axle Location (raw J1939 axle location byte, `0..=250`).
+    pub axle_location: Option<u8>,
+    /// SPN 582: Axle Weight (`kg`, `0.5 kg/bit`, `0..=32_127`).
+    pub axle_weight: Option<u16>,
+    /// SPN 180: Trailer Weight (`kg`, `2 kg/bit`, `0..=128_510`).
+    pub trailer_weight: Option<u32>,
+    /// SPN 181: Cargo Weight (`kg`, `2 kg/bit`, `0..=128_510`).
+    pub cargo_weight: Option<u32>,
+}
+
+impl VehicleWeightMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 7 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[loc, aw0, aw1, tw0, tw1, cw0, cw1, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            axle_location: slots::count::dec(loc),
+            axle_weight: slots::weight_half_kg::dec([aw0, aw1]),
+            trailer_weight: slots::weight_2kg::dec([tw0, tw1]),
+            cargo_weight: slots::weight_2kg::dec([cw0, cw1]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 7 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("VehicleWeightMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let aw = slots::weight_half_kg::enc(self.axle_weight);
+        let tw = slots::weight_2kg::enc(self.trailer_weight);
+        let cw = slots::weight_2kg::enc(self.cargo_weight);
+        [
+            slots::count::enc(self.axle_location),
+            aw[0],
+            aw[1],
+            tw[0],
+            tw[1],
+            cw[0],
+            cw[1],
+            PDU_NOT_AVAILABLE,
+        ]
+    }
+}
+
+impl core::fmt::Display for VehicleWeightMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Axle loc: {:?}; Axle: {:?} kg; Trailer: {:?} kg; Cargo: {:?} kg",
+            self.axle_location, self.axle_weight, self.trailer_weight, self.cargo_weight
+        )
+    }
+}
+
+//
+// Electronic Retarder Controller 1 (ERC1, PGN 61440)
+//
+
+/// Electronic Retarder Controller 1 (ERC1, PGN 61440 / `0xF000`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ElectronicRetarderController1Message {
+    /// SPN 900: Retarder Torque Mode.
+    pub retarder_torque_mode: Option<EngineTorqueMode>,
+    /// SPN 571: Retarder Enable - Brake Assist Switch.
+    pub retarder_enable_brake_assist_switch: Option<bool>,
+    /// SPN 572: Retarder Enable - Shift Assist Switch.
+    pub retarder_enable_shift_assist_switch: Option<bool>,
+    /// SPN 520: Actual Retarder - Percent Torque (`-125..=125%`).
+    pub actual_retarder_percent_torque: Option<i8>,
+    /// SPN 1085: Intended Retarder Percent Torque (`-125..=125%`).
+    pub intended_retarder_percent_torque: Option<i8>,
+    /// SPN 1082: Engine Coolant Load Increase.
+    pub engine_coolant_load_increase: Option<bool>,
+    /// SPN 1667: Retarder Requesting Brake Light.
+    pub retarder_requesting_brake_light: Option<bool>,
+    /// SPN 1480: Source Address of Controlling Device for Retarder Control.
+    pub source_address: Option<u8>,
+    /// SPN 1715: Driver's Demand Retarder - Percent Torque (`-125..=125%`).
+    pub drivers_demand_retarder_percent_torque: Option<i8>,
+    /// SPN 1716: Retarder Selection, non-engine (`0..=100%`).
+    pub retarder_selection_non_engine: Option<u8>,
+    /// SPN 1717: Actual Maximum Available Retarder - Percent Torque (`-125..=125%`).
+    pub actual_max_available_retarder_percent_torque: Option<i8>,
+}
+
+impl ElectronicRetarderController1Message {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            retarder_torque_mode: EngineTorqueMode::from_value(b0),
+            retarder_enable_brake_assist_switch: slots::bool_from_value(b0 >> 4),
+            retarder_enable_shift_assist_switch: slots::bool_from_value(b0 >> 6),
+            actual_retarder_percent_torque: slots::position_level2::dec(b1),
+            intended_retarder_percent_torque: slots::position_level2::dec(b2),
+            engine_coolant_load_increase: slots::bool_from_value(b3),
+            retarder_requesting_brake_light: slots::bool_from_value(b3 >> 2),
+            source_address: slots::source_address::dec(b4),
+            drivers_demand_retarder_percent_torque: slots::position_level2::dec(b5),
+            retarder_selection_non_engine: slots::position_level::dec(b6),
+            actual_max_available_retarder_percent_torque: slots::position_level2::dec(b7),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu)
+            .unwrap_or_else(|e| panic!("ElectronicRetarderController1Message: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        [
+            EngineTorqueMode::to_value(self.retarder_torque_mode)
+                | (slots::bool_to_value(self.retarder_enable_brake_assist_switch) << 4)
+                | (slots::bool_to_value(self.retarder_enable_shift_assist_switch) << 6),
+            slots::position_level2::enc(self.actual_retarder_percent_torque),
+            slots::position_level2::enc(self.intended_retarder_percent_torque),
+            slots::bool_to_value(self.engine_coolant_load_increase)
+                | (slots::bool_to_value(self.retarder_requesting_brake_light) << 2)
+                | 0xF0,
+            slots::source_address::enc(self.source_address),
+            slots::position_level2::enc(self.drivers_demand_retarder_percent_torque),
+            slots::position_level::enc(self.retarder_selection_non_engine),
+            slots::position_level2::enc(self.actual_max_available_retarder_percent_torque),
+        ]
+    }
+}
+
+impl core::fmt::Display for ElectronicRetarderController1Message {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Retarder mode: {:?}; Actual torque: {:?}%; Intended: {:?}%; Driver demand: {:?}%; Selection: {:?}%; SA: {:?}",
+            self.retarder_torque_mode,
+            self.actual_retarder_percent_torque,
+            self.intended_retarder_percent_torque,
+            self.drivers_demand_retarder_percent_torque,
+            self.retarder_selection_non_engine,
+            self.source_address
+        )
+    }
+}
+
+//
+// Wheel Speed Information (EBC2, PGN 65215)
+//
+
+/// Wheel Speed Information (EBC2, PGN 65215 / `0xFEBF`).
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct WheelSpeedInformationMessage {
+    /// SPN 904: Front Axle Speed (`km/h`, `1/256 km/h/bit`, `0..=250`).
+    pub front_axle_speed: Option<u16>,
+    /// SPN 905: Relative Speed; Front Axle, Left Wheel (`km/h`, `-7.8125..=+7.8125`).
+    pub relative_speed_front_left: Option<f32>,
+    /// SPN 906: Relative Speed; Front Axle, Right Wheel (`km/h`, `-7.8125..=+7.8125`).
+    pub relative_speed_front_right: Option<f32>,
+    /// SPN 907: Relative Speed; Rear Axle #1, Left Wheel (`km/h`, `-7.8125..=+7.8125`).
+    pub relative_speed_rear1_left: Option<f32>,
+    /// SPN 908: Relative Speed; Rear Axle #1, Right Wheel (`km/h`, `-7.8125..=+7.8125`).
+    pub relative_speed_rear1_right: Option<f32>,
+    /// SPN 909: Relative Speed; Rear Axle #2, Left Wheel (`km/h`, `-7.8125..=+7.8125`).
+    pub relative_speed_rear2_left: Option<f32>,
+    /// SPN 910: Relative Speed; Rear Axle #2, Right Wheel (`km/h`, `-7.8125..=+7.8125`).
+    pub relative_speed_rear2_right: Option<f32>,
+}
+
+impl WheelSpeedInformationMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[s0, s1, fl, fr, r1l, r1r, r2l, r2r, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            front_axle_speed: slots::velocity_linear2::dec([s0, s1]),
+            relative_speed_front_left: slots::relative_wheel_speed::dec(fl),
+            relative_speed_front_right: slots::relative_wheel_speed::dec(fr),
+            relative_speed_rear1_left: slots::relative_wheel_speed::dec(r1l),
+            relative_speed_rear1_right: slots::relative_wheel_speed::dec(r1r),
+            relative_speed_rear2_left: slots::relative_wheel_speed::dec(r2l),
+            relative_speed_rear2_right: slots::relative_wheel_speed::dec(r2r),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("WheelSpeedInformationMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let speed = slots::velocity_linear2::enc(self.front_axle_speed);
+        [
+            speed[0],
+            speed[1],
+            slots::relative_wheel_speed::enc(self.relative_speed_front_left),
+            slots::relative_wheel_speed::enc(self.relative_speed_front_right),
+            slots::relative_wheel_speed::enc(self.relative_speed_rear1_left),
+            slots::relative_wheel_speed::enc(self.relative_speed_rear1_right),
+            slots::relative_wheel_speed::enc(self.relative_speed_rear2_left),
+            slots::relative_wheel_speed::enc(self.relative_speed_rear2_right),
+        ]
+    }
+}
+
+impl core::fmt::Display for WheelSpeedInformationMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Front axle: {:?} km/h; Rel FL/FR: {:?}/{:?}; R1L/R1R: {:?}/{:?}; R2L/R2R: {:?}/{:?} km/h",
+            self.front_axle_speed,
+            self.relative_speed_front_left,
+            self.relative_speed_front_right,
+            self.relative_speed_rear1_left,
+            self.relative_speed_rear1_right,
+            self.relative_speed_rear2_left,
+            self.relative_speed_rear2_right
+        )
+    }
+}
+
+//
+// Service Information (SERV, PGN 65216)
+//
+
+/// Service Information (SERV, PGN 65216 / `0xFEC0`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ServiceInformationMessage {
+    /// SPN 911: Service Component Identification (`0..=250`).
+    pub service_component_id_1: Option<u8>,
+    /// SPN 914: Service Distance (`km`, `5 km/bit`, offset `-160_635`).
+    pub service_distance: Option<i32>,
+    /// SPN 1379: Service Component Identification 2 (`0..=250`).
+    pub service_component_id_2: Option<u8>,
+    /// SPN 916: Service Delay/Calendar Time Based (`weeks`, `1 week/bit`, offset `-125`).
+    pub service_delay_calendar_weeks: Option<i8>,
+    /// SPN 1584: Service Component Identification 3 (`0..=250`).
+    pub service_component_id_3: Option<u8>,
+    /// SPN 915: Service Delay/Operational Time Based (`hr`, `1 hr/bit`, offset `-32_127`).
+    pub service_delay_operational_hours: Option<i32>,
+}
+
+impl ServiceInformationMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[c1, d0, d1, c2, cal, c3, op0, op1, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            service_component_id_1: slots::id::dec(c1),
+            service_distance: slots::service_distance_km::dec([d0, d1]),
+            service_component_id_2: slots::id::dec(c2),
+            service_delay_calendar_weeks: slots::position_level2::dec(cal),
+            service_component_id_3: slots::id::dec(c3),
+            service_delay_operational_hours: slots::service_delay_hr::dec([op0, op1]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("ServiceInformationMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let dist = slots::service_distance_km::enc(self.service_distance);
+        let op = slots::service_delay_hr::enc(self.service_delay_operational_hours);
+        [
+            slots::id::enc(self.service_component_id_1),
+            dist[0],
+            dist[1],
+            slots::id::enc(self.service_component_id_2),
+            slots::position_level2::enc(self.service_delay_calendar_weeks),
+            slots::id::enc(self.service_component_id_3),
+            op[0],
+            op[1],
+        ]
+    }
+}
+
+impl core::fmt::Display for ServiceInformationMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Service component: {:?}; Distance: {:?} km; Calendar: {:?} wk; Operational: {:?} h",
+            self.service_component_id_1,
+            self.service_distance,
+            self.service_delay_calendar_weeks,
+            self.service_delay_operational_hours
+        )
+    }
+}
+
+//
+// High Resolution Fuel Consumption (HRLFC, PGN 64777)
+//
+
+/// High Resolution Fuel Consumption (Liquid) (HRLFC, PGN 64777 / `0xFD09`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct HighResolutionFuelConsumptionMessage {
+    /// SPN 5053: High Resolution Engine Trip Fuel (`mL`, `0.001 L/bit` = `1 mL/bit`).
+    pub trip_fuel_ml: Option<u32>,
+    /// SPN 5054: High Resolution Engine Total Fuel Used (`mL`, `0.001 L/bit` = `1 mL/bit`).
+    pub total_fuel_used_ml: Option<u32>,
+}
+
+impl HighResolutionFuelConsumptionMessage {
+    /// Decode from a J1939 PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[t0, t1, t2, t3, u0, u1, u2, u3, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            trip_fuel_ml: crate::classify_u32([t0, t1, t2, t3]).ok(),
+            total_fuel_used_ml: crate::classify_u32([u0, u1, u2, u3]).ok(),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu)
+            .unwrap_or_else(|e| panic!("HighResolutionFuelConsumptionMessage: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let trip = self
+            .trip_fuel_ml
+            .map_or([PDU_NOT_AVAILABLE; 4], |v| v.min(0xFAFF_FFFF).to_le_bytes());
+        let total = self
+            .total_fuel_used_ml
+            .map_or([PDU_NOT_AVAILABLE; 4], |v| v.min(0xFAFF_FFFF).to_le_bytes());
+        [
+            trip[0], trip[1], trip[2], trip[3], total[0], total[1], total[2], total[3],
+        ]
+    }
+}
+
+impl core::fmt::Display for HighResolutionFuelConsumptionMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Trip fuel: {:?} mL; Total fuel: {:?} mL",
+            self.trip_fuel_ml, self.total_fuel_used_ml
+        )
+    }
+}
+
+//
+// ECU Identification Information (ECUID, PGN 64965)
+//
+
+/// ECU Identification Information (ECUID, PGN 64965 / `0xFDC5`) — zero-allocation `*`-delimited ASCII.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ECUIdentificationMessage<'a> {
+    /// SPN 2901: ECU Part Number.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub part_number: &'a str,
+    /// SPN 2902: ECU Serial Number.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub serial_number: &'a str,
+    /// SPN 2903: ECU Location.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub location: &'a str,
+    /// SPN 2904: ECU Type.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub ecu_type: &'a str,
+    /// SPN 4304: ECU Manufacturer Name.
+    #[cfg_attr(feature = "serde", serde(borrow))]
+    pub manufacturer_name: &'a str,
+}
+
+impl<'a> ECUIdentificationMessage<'a> {
+    /// Parse an ECU Identification (PGN 64965) PDU (`Part*Serial*Location*Type*Manufacturer*`).
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if any field is not valid UTF-8.
+    pub fn try_from_pdu(pdu: &'a [u8]) -> Result<Self, DecodeError> {
+        let mut parts = pdu.split(|&b| b == crate::FIELD_DELIMITER);
+        let mut next_field = || -> Result<&'a str, DecodeError> {
+            let raw = parts.next().unwrap_or(&[]);
+            core::str::from_utf8(strip_trailing_padding(raw)).map_err(|_| DecodeError::InvalidData)
+        };
+        Ok(Self {
+            part_number: next_field()?,
+            serial_number: next_field()?,
+            location: next_field()?,
+            ecu_type: next_field()?,
+            manufacturer_name: next_field()?,
+        })
+    }
+
+    /// Encode `Part*Serial*Location*Type*Manufacturer*` into `buf`, returning bytes written.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidData`] if any field contains `*` or length overflows `usize`,
+    /// or [`DecodeError::BufferTooSmall`] if `buf` cannot hold all five fields and delimiters.
+    pub fn encode_into(&self, buf: &mut [u8]) -> Result<usize, DecodeError> {
+        let fields = [
+            self.part_number,
+            self.serial_number,
+            self.location,
+            self.ecu_type,
+            self.manufacturer_name,
+        ];
+        let mut required = 0usize;
+        for field in fields {
+            if field.as_bytes().contains(&crate::FIELD_DELIMITER) {
+                return Err(DecodeError::InvalidData);
+            }
+            required = required
+                .checked_add(field.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(DecodeError::InvalidData)?;
+        }
+        if buf.len() < required {
+            return Err(DecodeError::BufferTooSmall {
+                required,
+                available: buf.len(),
+            });
+        }
+        let mut pos = 0;
+        for field in fields {
+            let bytes = field.as_bytes();
+            buf[pos..pos + bytes.len()].copy_from_slice(bytes);
+            pos += bytes.len();
+            buf[pos] = crate::FIELD_DELIMITER;
+            pos += 1;
+        }
+        Ok(pos)
+    }
+}
+
+impl core::fmt::Display for ECUIdentificationMessage<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Part: {}; Serial: {}; Location: {}; Type: {}; Manufacturer: {}",
+            self.part_number,
+            self.serial_number,
+            self.location,
+            self.ecu_type,
+            self.manufacturer_name
         )
     }
 }
@@ -5187,6 +6085,283 @@ mod tests {
             Err(DecodeError::InvalidLength {
                 expected: 8,
                 actual: 7,
+            })
+        );
+    }
+
+    #[test]
+    fn eec1_eec2_and_tank_info_extra_spn_helpers() {
+        // EEC1: SPN 2432 (byte 8, offset -125%) & SPN 4154 (byte 1 upper nibble, 0..=7)
+        let eec1_pdu = [0x50, 0x7D, 0x7D, 0x00, 0x00, 0x00, 0xFF, 0xAF];
+        assert_eq!(
+            ElectronicEngineController1Message::actual_torque_high_res_from_pdu(&eec1_pdu),
+            Ok(Some(5))
+        );
+        assert_eq!(
+            ElectronicEngineController1Message::engine_demand_percent_torque_from_pdu(&eec1_pdu),
+            Ok(Some(50)) // 0xAF (175) - 125 = +50%
+        );
+        // Nibble >= 8 -> None (error / N/A)
+        assert_eq!(
+            ElectronicEngineController1Message::actual_torque_high_res_from_pdu(&[0xF0]),
+            Ok(None)
+        );
+        assert_eq!(
+            ElectronicEngineController1Message::actual_torque_high_res_from_pdu(&[]),
+            Err(DecodeError::InvalidLength {
+                expected: 1,
+                actual: 0,
+            })
+        );
+        assert_eq!(
+            ElectronicEngineController1Message::engine_demand_percent_torque_from_pdu(&[0; 7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
+            })
+        );
+
+        // EEC2: SPN 29 (byte 5, 0.4%/bit) & SPN 3357 (byte 7, 0.4%/bit)
+        let eec2_pdu = [0xFF, 0x00, 0x00, 0xFF, 125, 0xFF, 200, 0xFF];
+        assert_eq!(
+            ElectronicEngineController2Message::accelerator_pedal_position2_from_pdu(&eec2_pdu),
+            Ok(Some(50)) // 125 * 0.4 = 50%
+        );
+        assert_eq!(
+            ElectronicEngineController2Message::actual_max_available_percent_torque_from_pdu(
+                &eec2_pdu
+            ),
+            Ok(Some(80)) // 200 * 0.4 = 80%
+        );
+        assert_eq!(
+            ElectronicEngineController2Message::accelerator_pedal_position2_from_pdu(&[0; 4]),
+            Err(DecodeError::InvalidLength {
+                expected: 5,
+                actual: 4,
+            })
+        );
+        assert_eq!(
+            ElectronicEngineController2Message::actual_max_available_percent_torque_from_pdu(
+                &[0; 6]
+            ),
+            Err(DecodeError::InvalidLength {
+                expected: 7,
+                actual: 6,
+            })
+        );
+
+        // TI1: SPN 3031 Catalyst Tank Temperature (byte 2, 1 °C/bit, offset -40)
+        assert_eq!(
+            TankInformation1Message::catalyst_tank_temperature_from_pdu(&[0x50, 65]),
+            Ok(Some(25))
+        );
+        assert_eq!(
+            TankInformation1Message::catalyst_tank_temperature_from_pdu(&[0x50, 0xFE]),
+            Ok(None)
+        );
+        assert_eq!(
+            TankInformation1Message::catalyst_tank_temperature_from_pdu(&[0x50]),
+            Err(DecodeError::InvalidLength {
+                expected: 2,
+                actual: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn tsc1_spn_4206_4207_checksum_roundtrip_and_tamper_detection() {
+        let id = crate::Id::new(0x0C00_0003); // TSC1 to SA=0x00 from SA=0x03
+        let msg = TorqueSpeedControl1Message {
+            override_control_mode: OverrideControlMode::SpeedControl,
+            speed_control_condition:
+                RequestedSpeedControlCondition::TransientOptimizedDriveLineDisengaged,
+            control_mode_priority: OverrideControlModePriority::HighestPriority,
+            speed: Some(1500),
+            torque: Some(40),
+        };
+
+        for counter in 0u8..=7 {
+            let pdu = msg.to_pdu_with_checksum(id, counter);
+            assert_eq!(pdu[7] & 0x0F, counter);
+            assert_eq!(
+                TorqueSpeedControl1Message::verify_checksum(id, &pdu),
+                Ok(counter)
+            );
+            // Decoding the message still works seamlessly
+            assert_eq!(TorqueSpeedControl1Message::try_from_pdu(&pdu), Ok(msg));
+
+            // Flipping any data byte invalidates the checksum
+            let mut corrupted = pdu;
+            corrupted[1] ^= 0x01;
+            assert_eq!(
+                TorqueSpeedControl1Message::verify_checksum(id, &corrupted),
+                Err(DecodeError::InvalidData)
+            );
+
+            // Different CAN ID invalidates the checksum
+            let wrong_id = crate::Id::new(0x0C00_0004);
+            assert_eq!(
+                TorqueSpeedControl1Message::verify_checksum(wrong_id, &pdu),
+                Err(DecodeError::InvalidData)
+            );
+        }
+
+        // Short PDU returns InvalidLength
+        assert_eq!(
+            TorqueSpeedControl1Message::verify_checksum(id, &[0; 7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
+            })
+        );
+    }
+
+    #[test]
+    fn new_engine_and_chassis_pgn_decoders_roundtrip() {
+        // IO (PGN 65244)
+        let io = IdleOperationMessage {
+            total_idle_hours: Some(2500),
+            total_idle_fuel_used: Some(12_345),
+        };
+        assert_eq!(IdleOperationMessage::try_from_pdu(&io.to_pdu()), Ok(io));
+        assert!(IdleOperationMessage::try_from_pdu(&[0; 7]).is_err());
+
+        // B (PGN 65274)
+        let brakes = BrakesMessage {
+            brake_application_pressure: Some(400),
+            brake_primary_pressure: Some(820),
+            brake_secondary_pressure: Some(800),
+            hydraulic_retarder_pressure: Some(1600),
+            hydraulic_retarder_oil_temperature: Some(95),
+        };
+        assert_eq!(BrakesMessage::try_from_pdu(&brakes.to_pdu()), Ok(brakes));
+        assert!(BrakesMessage::try_from_pdu(&[0; 4]).is_err());
+
+        // WFI (PGN 65279)
+        let wfi = WaterInFuelIndicatorMessage {
+            water_in_fuel_indicator_1: Some(true),
+            water_in_fuel_indicator_2: Some(false),
+        };
+        assert_eq!(
+            WaterInFuelIndicatorMessage::try_from_pdu(&wfi.to_pdu()),
+            Ok(wfi)
+        );
+        assert!(WaterInFuelIndicatorMessage::try_from_pdu(&[]).is_err());
+
+        // VW (PGN 65258)
+        let vw = VehicleWeightMessage {
+            axle_location: Some(16),
+            axle_weight: Some(7_500),
+            trailer_weight: Some(24_000),
+            cargo_weight: Some(18_500),
+        };
+        assert_eq!(VehicleWeightMessage::try_from_pdu(&vw.to_pdu()), Ok(vw));
+        assert!(VehicleWeightMessage::try_from_pdu(&[0; 6]).is_err());
+
+        // ERC1 (PGN 61440)
+        let retarder = ElectronicRetarderController1Message {
+            retarder_torque_mode: Some(EngineTorqueMode::HighSpeedGovernor),
+            retarder_enable_brake_assist_switch: Some(true),
+            retarder_enable_shift_assist_switch: Some(false),
+            actual_retarder_percent_torque: Some(-60),
+            intended_retarder_percent_torque: Some(-70),
+            engine_coolant_load_increase: Some(true),
+            retarder_requesting_brake_light: Some(true),
+            source_address: Some(0x0F),
+            drivers_demand_retarder_percent_torque: Some(-80),
+            retarder_selection_non_engine: Some(50),
+            actual_max_available_retarder_percent_torque: Some(-100),
+        };
+        assert_eq!(
+            ElectronicRetarderController1Message::try_from_pdu(&retarder.to_pdu()),
+            Ok(retarder)
+        );
+        assert!(ElectronicRetarderController1Message::try_from_pdu(&[0; 7]).is_err());
+
+        // EBC2 (PGN 65215)
+        let wheel_speeds = WheelSpeedInformationMessage {
+            front_axle_speed: Some(90),
+            relative_speed_front_left: Some(-0.25),
+            relative_speed_front_right: Some(0.25),
+            relative_speed_rear1_left: Some(0.0),
+            relative_speed_rear1_right: Some(0.5),
+            relative_speed_rear2_left: None,
+            relative_speed_rear2_right: None,
+        };
+        assert_eq!(
+            WheelSpeedInformationMessage::try_from_pdu(&wheel_speeds.to_pdu()),
+            Ok(wheel_speeds)
+        );
+        assert!(WheelSpeedInformationMessage::try_from_pdu(&[0; 7]).is_err());
+    }
+
+    #[test]
+    fn new_service_fuel_and_ecuid_pgn_decoders_roundtrip() {
+        // SERV (PGN 65216)
+        let serv = ServiceInformationMessage {
+            service_component_id_1: Some(1),
+            service_distance: Some(15_000),
+            service_component_id_2: Some(2),
+            service_delay_calendar_weeks: Some(-4),
+            service_component_id_3: None,
+            service_delay_operational_hours: Some(250),
+        };
+        assert_eq!(
+            ServiceInformationMessage::try_from_pdu(&serv.to_pdu()),
+            Ok(serv)
+        );
+        assert!(ServiceInformationMessage::try_from_pdu(&[0; 7]).is_err());
+
+        // HRLFC (PGN 64777)
+        let hrlfc = HighResolutionFuelConsumptionMessage {
+            trip_fuel_ml: Some(45_678),
+            total_fuel_used_ml: Some(123_456_789),
+        };
+        assert_eq!(
+            HighResolutionFuelConsumptionMessage::try_from_pdu(&hrlfc.to_pdu()),
+            Ok(hrlfc)
+        );
+        // Sentinel values rejected on decode and clamped on encode
+        assert_eq!(
+            HighResolutionFuelConsumptionMessage::try_from_pdu(&[
+                0x00, 0x00, 0x00, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF
+            ]),
+            Ok(HighResolutionFuelConsumptionMessage {
+                trip_fuel_ml: None,
+                total_fuel_used_ml: None,
+            })
+        );
+        assert!(HighResolutionFuelConsumptionMessage::try_from_pdu(&[0; 7]).is_err());
+
+        // ECUID (PGN 64965)
+        let ecuid = ECUIdentificationMessage {
+            part_number: "PN-1234",
+            serial_number: "SN-9876",
+            location: "ENGINE",
+            ecu_type: "ECM-V2",
+            manufacturer_name: "ACME",
+        };
+        let mut buf = [PDU_NOT_AVAILABLE; 64];
+        let written = ecuid.encode_into(&mut buf).expect("encode ECUID");
+        assert_eq!(
+            ECUIdentificationMessage::try_from_pdu(&buf[..written + 4]),
+            Ok(ecuid)
+        );
+        // Delimiter injection rejected
+        let bad_ecuid = ECUIdentificationMessage {
+            part_number: "BAD*PN",
+            ..ecuid
+        };
+        assert_eq!(
+            bad_ecuid.encode_into(&mut buf),
+            Err(DecodeError::InvalidData)
+        );
+        // Small buffer rejected
+        assert_eq!(
+            ecuid.encode_into(&mut [0u8; 8]),
+            Err(DecodeError::BufferTooSmall {
+                required: written,
+                available: 8,
             })
         );
     }

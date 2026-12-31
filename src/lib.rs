@@ -1,17 +1,70 @@
+//! A `#![no_std]`, zero-allocation, `#![deny(unsafe_code)]` Rust crate for the SAE J1939
+//! automotive and heavy-duty CAN protocol.
+//!
+//! # Quick Start
+//!
+//! ```
+//! use j1939::{Frame, Id, PGN};
+//! use j1939::spn::ElectronicEngineController1Message;
+//!
+//! let id = Id::try_new(0x0CF0_0400).expect("valid 29-bit CAN ID");
+//! let frame = Frame::try_from_slice(id, &[0xF0, 0x7D, 0x7D, 0x80, 0x19, 0x00, 0xF0, 0xFF])
+//!     .expect("valid 8-byte frame");
+//!
+//! assert_eq!(frame.id().pgn(), PGN::ElectronicEngineController1);
+//! let eec1 = ElectronicEngineController1Message::try_from_pdu(frame.pdu())
+//!     .expect("valid EEC1 PDU");
+//! assert_eq!(eec1.rpm, Some(816));
+//! ```
+//!
+//! # Address Claiming (SAE J1939-81)
+//!
+//! ```
+//! use j1939::{AddressClaimManager, NameBuilder};
+//!
+//! let name = NameBuilder::default()
+//!     .identity_number(42)
+//!     .manufacturer_code(100)
+//!     .arbitrary_address(true)
+//!     .build();
+//!
+//! let mut mgr = AddressClaimManager::new(name, 0x80);
+//! let _initial_claim = mgr.start();
+//! assert!(mgr.tick(250));
+//! assert_eq!(mgr.claimed_address(), Some(0x80));
+//! ```
+//!
+//! # Lossless Fixed-Point Decoding
+//!
+//! ```
+//! use j1939::{Signal, slots::precision};
+//!
+//! // 1500.375 RPM = raw 12003 (0.125 rpm/bit)
+//! assert_eq!(
+//!     precision::rotational_velocity_milli_rpm(12_003u16.to_le_bytes()),
+//!     Signal::Valid(1_500_375)
+//! );
+//! assert_eq!(
+//!     precision::rotational_velocity_milli_rpm([0x00, 0xFE]),
+//!     Signal::Error
+//! );
+//! ```
+
 #![deny(unsafe_code)]
-#![deny(warnings)]
 #![no_std]
 
+pub mod address_claim;
 pub mod diagnostic;
 mod error;
 mod name;
 mod pgn;
 pub mod protocol;
 mod sa;
-mod slots;
+pub mod slots;
 pub mod spn;
 pub mod transport;
 
+pub use address_claim::*;
 pub use error::*;
 pub use name::*;
 pub use pgn::*;
@@ -41,6 +94,7 @@ pub const ID_BIT_MASK: u32 = 0x1fff_ffff;
 /// PDU1 and if it is greater than 239 it is PDU2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum PDUFormat {
     PDU1(u8),
     PDU2(u8),
@@ -48,6 +102,7 @@ pub enum PDUFormat {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Id(u32);
 
 #[cfg(feature = "serde")]
@@ -55,6 +110,20 @@ impl<'de> serde::Deserialize<'de> for Id {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = u32::deserialize(deserializer)?;
         Ok(Self::new(raw))
+    }
+}
+
+#[cfg(feature = "embedded-can")]
+impl From<Id> for embedded_can::ExtendedId {
+    fn from(id: Id) -> Self {
+        Self::new(id.as_raw()).unwrap_or(Self::ZERO)
+    }
+}
+
+#[cfg(feature = "embedded-can")]
+impl From<embedded_can::ExtendedId> for Id {
+    fn from(id: embedded_can::ExtendedId) -> Self {
+        Self::new(id.as_raw())
     }
 }
 
@@ -327,6 +396,7 @@ impl IdBuilder {
 /// Data frame.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Frame {
     /// Frame ID.
     id: Id,
@@ -498,6 +568,40 @@ impl core::fmt::Display for Frame {
 
 impl AsRef<[u8]> for Frame {
     fn as_ref(&self) -> &[u8] {
+        self.pdu()
+    }
+}
+
+#[cfg(feature = "embedded-can")]
+impl embedded_can::Frame for Frame {
+    fn new(id: impl Into<embedded_can::Id>, data: &[u8]) -> Option<Self> {
+        match id.into() {
+            embedded_can::Id::Extended(ext) => Self::try_from_slice(ext.into(), data).ok(),
+            embedded_can::Id::Standard(_) => None,
+        }
+    }
+
+    fn new_remote(_id: impl Into<embedded_can::Id>, _dlc: usize) -> Option<Self> {
+        None
+    }
+
+    fn is_extended(&self) -> bool {
+        true
+    }
+
+    fn is_remote_frame(&self) -> bool {
+        false
+    }
+
+    fn id(&self) -> embedded_can::Id {
+        embedded_can::Id::Extended(self.id.into())
+    }
+
+    fn dlc(&self) -> usize {
+        self.len()
+    }
+
+    fn data(&self) -> &[u8] {
         self.pdu()
     }
 }
@@ -932,5 +1036,37 @@ mod tests {
             assert_eq!(id.destination_address(), None);
             assert!(id.is_broadcast());
         }
+    }
+
+    #[cfg(feature = "embedded-can")]
+    #[test]
+    fn embedded_can_conversions_and_frame_trait() {
+        use embedded_can::{ExtendedId, Frame as EmbeddedFrame, Id as EmbeddedId, StandardId};
+
+        let id = Id::new(0x0CF0_0400);
+        let ext: ExtendedId = id.into();
+        assert_eq!(ext.as_raw(), 0x0CF0_0400);
+        assert_eq!(Id::from(ext), id);
+
+        let payload = [0x11, 0x22, 0x33, 0x44, 0x55];
+        let frame = <crate::Frame as EmbeddedFrame>::new(EmbeddedId::Extended(ext), &payload)
+            .expect("valid extended frame");
+        assert!(frame.is_extended());
+        assert!(!frame.is_remote_frame());
+        assert_eq!(EmbeddedFrame::id(&frame), EmbeddedId::Extended(ext));
+        assert_eq!(frame.dlc(), 5);
+        assert_eq!(frame.data(), &payload);
+
+        // Standard 11-bit IDs, remote frames, and >8-byte payloads must be rejected
+        let std_id = StandardId::new(0x123).expect("valid 11-bit ID");
+        assert!(
+            <crate::Frame as EmbeddedFrame>::new(EmbeddedId::Standard(std_id), &payload).is_none()
+        );
+        assert!(
+            <crate::Frame as EmbeddedFrame>::new(EmbeddedId::Extended(ext), &[0u8; 9]).is_none()
+        );
+        assert!(
+            <crate::Frame as EmbeddedFrame>::new_remote(EmbeddedId::Extended(ext), 4).is_none()
+        );
     }
 }

@@ -2,6 +2,7 @@ use crate::{DecodeError, PDU_NOT_AVAILABLE};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum LampStatus {
     Off,
     On,
@@ -32,6 +33,7 @@ impl LampStatus {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum FlashStatus {
     Slow,
     Fast,
@@ -63,6 +65,7 @@ impl FlashStatus {
 /// SAE J1939-73 Table 1 Failure Mode Identifier (5-bit value, 0..=31).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
 pub enum FailureModeIdentifier {
     /// 0 - Data Valid But Above Normal Operational Range - Most Severe Level.
@@ -240,6 +243,7 @@ impl core::fmt::Display for FailureModeIdentifier {
 /// Diagnostic lamp and flash statuses carried in the first 2 bytes of DM1 and DM2.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct LampStatuses {
     pub protect_lamp: Option<LampStatus>,
     pub amber_warning_lamp: Option<LampStatus>,
@@ -284,6 +288,7 @@ impl LampStatuses {
 /// A single 4-byte SAE J1939-73 Diagnostic Trouble Code (DTC).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct DiagnosticTroubleCode {
     /// 19-bit Suspect Parameter Number (SPN).
     pub spn: u32,
@@ -491,6 +496,7 @@ impl ExactSizeIterator for DtcIter<'_> {}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Message1 {
     pub protect_lamp: Option<LampStatus>,
     pub amber_warning_lamp: Option<LampStatus>,
@@ -585,6 +591,91 @@ impl core::fmt::Display for Message1 {
             self.failure_mode_identifier,
             self.spn_conversion_method,
             self.occurrence_count
+        )
+    }
+}
+
+/// Diagnostic Readiness 1 (DM5, PGN 65230 / `0xFECE`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct DiagnosticReadiness1 {
+    /// SPN 1218: Active Trouble Codes count (`0..=250`).
+    pub active_dtc_count: Option<u8>,
+    /// SPN 1219: Previously Active Trouble Codes count (`0..=250`).
+    pub previously_active_dtc_count: Option<u8>,
+    /// SPN 1220: OBD Compliance identifier (`0..=250`).
+    pub obd_compliance: Option<u8>,
+    /// SPN 1221: Continuously Monitored Systems Support/Status bitfield.
+    pub continuously_monitored_systems_status: u8,
+    /// SPN 1222: Non-continuously Monitored Systems Support bitfield.
+    pub non_continuously_monitored_systems_support: u16,
+    /// SPN 1223: Non-continuously Monitored Systems Status bitfield.
+    pub non_continuously_monitored_systems_status: u16,
+}
+
+impl DiagnosticReadiness1 {
+    /// Decode a DM5 (PGN 65230) PDU without panicking.
+    ///
+    /// # Errors
+    /// Returns [`DecodeError::InvalidLength`] if `pdu` has fewer than 8 bytes.
+    pub fn try_from_pdu(pdu: &[u8]) -> Result<Self, DecodeError> {
+        let &[b0, b1, b2, b3, b4, b5, b6, b7, ..] = pdu else {
+            return Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: pdu.len(),
+            });
+        };
+        Ok(Self {
+            active_dtc_count: crate::classify_u8(b0).ok(),
+            previously_active_dtc_count: crate::classify_u8(b1).ok(),
+            obd_compliance: crate::classify_u8(b2).ok(),
+            continuously_monitored_systems_status: b3,
+            non_continuously_monitored_systems_support: u16::from_le_bytes([b4, b5]),
+            non_continuously_monitored_systems_status: u16::from_le_bytes([b6, b7]),
+        })
+    }
+
+    /// # Panics
+    /// Panics if `pdu` has fewer than 8 bytes.
+    #[must_use]
+    pub fn from_pdu(pdu: &[u8]) -> Self {
+        Self::try_from_pdu(pdu).unwrap_or_else(|e| panic!("DiagnosticReadiness1: {e}"))
+    }
+
+    #[must_use]
+    pub fn to_pdu(&self) -> [u8; 8] {
+        let support = self
+            .non_continuously_monitored_systems_support
+            .to_le_bytes();
+        let status = self.non_continuously_monitored_systems_status.to_le_bytes();
+        [
+            self.active_dtc_count
+                .map_or(PDU_NOT_AVAILABLE, |v| v.min(250)),
+            self.previously_active_dtc_count
+                .map_or(PDU_NOT_AVAILABLE, |v| v.min(250)),
+            self.obd_compliance
+                .map_or(PDU_NOT_AVAILABLE, |v| v.min(250)),
+            self.continuously_monitored_systems_status,
+            support[0],
+            support[1],
+            status[0],
+            status[1],
+        ]
+    }
+}
+
+impl core::fmt::Display for DiagnosticReadiness1 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Active DTCs: {:?}; Previously active DTCs: {:?}; OBD compliance: {:?}; Cont. monitors: 0x{:02X}; Non-cont. support: 0x{:04X}; Non-cont. status: 0x{:04X}",
+            self.active_dtc_count,
+            self.previously_active_dtc_count,
+            self.obd_compliance,
+            self.continuously_monitored_systems_status,
+            self.non_continuously_monitored_systems_support,
+            self.non_continuously_monitored_systems_status
         )
     }
 }
@@ -962,6 +1053,49 @@ mod tests {
             Err(DecodeError::InvalidLength {
                 expected: 4,
                 actual: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn dm5_roundtrip_clamping_and_short_pdu() {
+        let dm5 = DiagnosticReadiness1 {
+            active_dtc_count: Some(2),
+            previously_active_dtc_count: Some(5),
+            obd_compliance: Some(1),
+            continuously_monitored_systems_status: 0x37,
+            non_continuously_monitored_systems_support: 0x1234,
+            non_continuously_monitored_systems_status: 0x5678,
+        };
+        let pdu = dm5.to_pdu();
+        assert_eq!(pdu, [2, 5, 1, 0x37, 0x34, 0x12, 0x78, 0x56]);
+        assert_eq!(DiagnosticReadiness1::try_from_pdu(&pdu), Ok(dm5));
+
+        // Clamping > 250 on encode and sentinel rejection on decode
+        let clamped = DiagnosticReadiness1 {
+            active_dtc_count: Some(255),
+            previously_active_dtc_count: None,
+            obd_compliance: Some(254),
+            continuously_monitored_systems_status: 0xFF,
+            non_continuously_monitored_systems_support: 0,
+            non_continuously_monitored_systems_status: 0,
+        }
+        .to_pdu();
+        assert_eq!(clamped[0], 250);
+        assert_eq!(clamped[1], PDU_NOT_AVAILABLE);
+        assert_eq!(clamped[2], 250);
+
+        let err_pdu = [0xFE, 0xFF, 0xFB, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let dec = DiagnosticReadiness1::try_from_pdu(&err_pdu).expect("DM5 decode");
+        assert_eq!(dec.active_dtc_count, None);
+        assert_eq!(dec.previously_active_dtc_count, None);
+        assert_eq!(dec.obd_compliance, None);
+
+        assert_eq!(
+            DiagnosticReadiness1::try_from_pdu(&[0x00; 7]),
+            Err(DecodeError::InvalidLength {
+                expected: 8,
+                actual: 7,
             })
         );
     }

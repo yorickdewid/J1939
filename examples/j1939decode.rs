@@ -5,21 +5,24 @@ use std::io::{self, BufRead, IsTerminal};
 
 const ID_29_BIT_MAX: u32 = 0x1FFF_FFFF;
 
-use j1939::diagnostic::{DiagnosticMessage, FailureModeIdentifier};
+use j1939::diagnostic::{DiagnosticMessage, DiagnosticReadiness1, FailureModeIdentifier};
 use j1939::spn::{
-    AcknowledgmentMessage, AmbientConditionsMessage, CabIlluminationMessage,
+    AcknowledgmentMessage, AmbientConditionsMessage, BrakesMessage, CabIlluminationMessage,
     ComponentIdentificationMessage, CruiseControlVehicleSpeedMessage, DashDisplayMessage,
-    ECUHistoryMessage, ElectronicBrakeController1Message, ElectronicEngineController1Message,
-    ElectronicEngineController2Message, ElectronicEngineController3Message,
+    ECUHistoryMessage, ECUIdentificationMessage, ElectronicBrakeController1Message,
+    ElectronicEngineController1Message, ElectronicEngineController2Message,
+    ElectronicEngineController3Message, ElectronicRetarderController1Message,
     ElectronicTransmissionController1Message, ElectronicTransmissionController2Message,
     EngineFluidLevelPressure1Message, EngineFluidLevelPressure2Message,
     EngineHoursRevolutionsMessage, EngineTemperature1Message, FanDriveMessage,
-    FuelConsumptionMessage, FuelEconomyMessage, HighResolutionVehicleDistanceMessage,
-    InletExhaustConditions1Message, PowerTakeoffInformationMessage, ResetMessage, ShutdownMessage,
+    FuelConsumptionMessage, FuelEconomyMessage, HighResolutionFuelConsumptionMessage,
+    HighResolutionVehicleDistanceMessage, IdleOperationMessage, InletExhaustConditions1Message,
+    PowerTakeoffInformationMessage, ResetMessage, ServiceInformationMessage, ShutdownMessage,
     SoftwareIdentificationMessage, TachographMessage, TankInformation1Message, TimeDate,
     TorqueSpeedControl1Message, TransmissionFluidsMessage, VehicleDirectionSpeedMessage,
     VehicleDistanceMessage, VehicleElectricalPowerMessage, VehicleHoursMessage,
-    VehicleIdentificationMessage, VehiclePositionMessage,
+    VehicleIdentificationMessage, VehiclePositionMessage, VehicleWeightMessage,
+    WaterInFuelIndicatorMessage, WheelSpeedInformationMessage,
 };
 use j1939::transport::{BroadcastTransport, ConnectionManagementMessage};
 use j1939::{DecodeError, FrameBuilder, Id, Name, PGN, protocol};
@@ -143,6 +146,18 @@ fn format_engine_and_chassis_pgn(pgn: PGN, data: &[u8]) -> Result<Option<String>
         PGN::EngineFluidLevelPressure2 => {
             EngineFluidLevelPressure2Message::try_from_pdu(data)?.to_string()
         }
+        PGN::IdleOperation => IdleOperationMessage::try_from_pdu(data)?.to_string(),
+        PGN::Brakes => BrakesMessage::try_from_pdu(data)?.to_string(),
+        PGN::WaterInFuelIndicator => WaterInFuelIndicatorMessage::try_from_pdu(data)?.to_string(),
+        PGN::VehicleWeight => VehicleWeightMessage::try_from_pdu(data)?.to_string(),
+        PGN::ElectronicRetarderController1 => {
+            ElectronicRetarderController1Message::try_from_pdu(data)?.to_string()
+        }
+        PGN::WheelSpeedInformation => WheelSpeedInformationMessage::try_from_pdu(data)?.to_string(),
+        PGN::ServiceInformation => ServiceInformationMessage::try_from_pdu(data)?.to_string(),
+        PGN::HighResolutionFuelConsumption => {
+            HighResolutionFuelConsumptionMessage::try_from_pdu(data)?.to_string()
+        }
         _ => return Ok(None),
     };
     Ok(Some(decoded))
@@ -170,10 +185,16 @@ fn format_decoded_data(pgn: PGN, data: &[u8]) -> Result<Option<String>, DecodeEr
         PGN::SoftwareIdentification => {
             SoftwareIdentificationMessage::try_from_pdu(data)?.to_string()
         }
+        PGN::ECUIdentificationInformation => {
+            ECUIdentificationMessage::try_from_pdu(data)?.to_string()
+        }
         PGN::TransportProtocolConnectionManagement => {
             ConnectionManagementMessage::try_from_pdu(data)?.to_string()
         }
-        PGN::DiagnosticMessage1 | PGN::DiagnosticMessage2 => format_diagnostic_message(data)?,
+        PGN::DiagnosticMessage1 | PGN::DiagnosticMessage2 | PGN::DiagnosticMessage12 => {
+            format_diagnostic_message(data)?
+        }
+        PGN::DiagnosticMessage5 => DiagnosticReadiness1::try_from_pdu(data)?.to_string(),
         PGN::Request => format!("Request PGN: {:?}", protocol::try_request_from_pdu(data)?),
         PGN::TimeDate => TimeDate::try_from_pdu(data)?.to_string(),
         _ => return Ok(None),

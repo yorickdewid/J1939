@@ -22,6 +22,7 @@ pub const DEFAULT_MAX_RETRANSMITS: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ConnectionManagement {
     RequestToSend = 0x10,
     ClearToSend = 0x11,
@@ -48,6 +49,7 @@ impl TryFrom<u8> for ConnectionManagement {
 /// SAE J1939-21 Table 6 Transport Protocol Connection Abort reason codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum AbortReason {
     /// Already in one or more connection managed sessions and cannot support another.
     AlreadyInSession,
@@ -108,6 +110,7 @@ impl From<AbortReason> for u8 {
 /// Decoded SAE J1939-21 TP.CM (PGN 60416) Connection Management payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ConnectionManagementMessage {
     /// `TP.CM_RTS` (0x10) — peer-to-peer Request To Send.
     RequestToSend {
@@ -319,6 +322,7 @@ impl core::fmt::Display for ConnectionManagementMessage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum BroadcastTransportState {
     ConnectionManagement,
     DataTransfer(u8),
@@ -712,6 +716,7 @@ impl<const N: usize> Iterator for BroadcastTransport<N> {
 
 /// Lifecycle state of a peer-to-peer SAE J1939-21 RTS/CTS transport session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum PeerTransportState {
     /// Session created, no RTS sent/received yet.
     Idle,

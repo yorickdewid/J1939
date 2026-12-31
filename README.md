@@ -1,7 +1,9 @@
 # J1939
 
 [![Rust](https://github.com/yorickdewid/J1939/actions/workflows/rust.yml/badge.svg)](https://github.com/yorickdewid/J1939/actions/workflows/rust.yml)
-[![](https://img.shields.io/crates/v/j1939.svg)](https://crates.io/crates/j1939)
+[![crates.io](https://img.shields.io/crates/v/j1939.svg)](https://crates.io/crates/j1939)
+[![docs.rs](https://docs.rs/j1939/badge.svg)](https://docs.rs/j1939)
+![MSRV 1.85+](https://img.shields.io/badge/MSRV-1.85+-blue.svg)
 
 A `#![no_std]`, zero-allocation, `#![deny(unsafe_code)]` Rust crate for the SAE J1939 automotive protocol, designed and hardened for embedded controllers and MCUs.
 
@@ -11,19 +13,21 @@ For standard targets (includes `chrono` conversions for `TimeDate` by default):
 
 ```toml
 [dependencies]
-j1939 = "0.3"
+j1939 = "0.4"
 ```
 
 For bare-metal / `no_std` MCUs (zero external dependencies):
 
 ```toml
 [dependencies]
-j1939 = { version = "0.3", default-features = false }
+j1939 = { version = "0.4", default-features = false }
 ```
 
 Optional Cargo features:
 - `chrono` (enabled by default): `chrono::DateTime` / `NaiveDateTime` conversions for `TimeDate`.
-- `serde`: `no_std`-compatible `Serialize` / `Deserialize` derives across core types, PGN messages, diagnostics, and transport messages (enforcing `Id` and `Frame` invariants on deserialization).
+- `serde`: `no_std`-compatible `Serialize` / `Deserialize` derives across core types, PGN messages, diagnostics, address-claim states, and transport messages (enforcing `Id` and `Frame` invariants on deserialization).
+- `embedded-can`: `embedded_can::ExtendedId` conversions for `Id` and `embedded_can::Frame` implementation for `Frame`.
+- `defmt`: `defmt::Format` derives across core types, PGNs, diagnostics, address-claim states, and transport types for zero-overhead embedded logging.
 
 ## Getting Started
 
@@ -52,7 +56,9 @@ Protocol helpers are also available in `j1939::protocol` (`request`, `address_cl
 
 ### Encoding & Fallible, Panic-Free Decoding
 
-Common PGNs have typed structs in `j1939::spn` (including `EEC1`–`EEC3`, `EBC1`, `ETC1`–`ETC2`, `CCVS1`, `DD1`, `HOURS`, `ET1`, `IC1`, `VEP1`, `TCO1`, `VDHR`, `TimeDate`, and zero-allocation `*`-delimited `VI`, `CI`, and `SOFT`).
+Common PGNs have typed structs in `j1939::spn` (including `EEC1`–`EEC3`, `ERC1`, `TSC1` with SPN 4206/4207 checksum verification, `EBC1`–`EBC2`, `B`, `ETC1`–`ETC2`, `TF`, `CCVS1`, `DD1`, `HOURS`, `VH`, `IO`, `VDS`, `VW`, `SERV`, `WFI`, `HRLFC`, `ET1`, `IC1`, `VEP1`, `TCO1`, `VDHR`, `TimeDate`, and zero-allocation `*`-delimited `VI`, `CI`, `SOFT`, and `ECUID`).
+
+Lossless fixed-point integer decoders returning `Signal<T>` (`Valid`, `Error`, `OutOfRange`, `NotAvailable`) are available in `j1939::slots::precision`.
 
 On embedded controllers, prefer the fallible `try_*` APIs (`Id::try_new`, `Frame::try_from_slice`, `try_from_pdu`, `Name::try_from_bytes`) — they return `Result<_, DecodeError>` with zero bounds checks and no panic-formatting branches:
 
@@ -82,12 +88,34 @@ let timedate = TimeDate {
 let pdu = timedate.to_pdu();
 ```
 
-### Multi-DTC Diagnostics (SAE J1939-73)
+### Address Claiming (SAE J1939-81)
 
-Parse both single-frame and multi-frame BAM DM1/DM2 payloads with zero heap allocations:
+Use `AddressClaimManager` to manage the 250 ms post-claim contention window, NAME-priority arbitration, Request-for-Address-Claimed responses, arbitrary address fallback (`128..=247`), and Cannot Claim (`0xFE`):
 
 ```rust
-use j1939::diagnostic::{DiagnosticMessage, FailureModeIdentifier};
+use j1939::{AddressClaimManager, NameBuilder};
+
+let name = NameBuilder::default()
+    .identity_number(0x12345)
+    .manufacturer_code(0x122)
+    .arbitrary_address(true)
+    .build();
+
+let mut claim = AddressClaimManager::new(name, 0x80);
+let initial_tx = claim.start(); // Transmit Address Claimed frame
+// Feed incoming CAN frames to claim.on_frame(&rx) and transmit any returned response frame.
+// Call claim.tick(elapsed_ms) periodically; once 250 ms pass without losing contention:
+if claim.tick(250) {
+    let sa = claim.claimed_address(); // Some(0x80)
+}
+```
+
+### Multi-DTC & Readiness Diagnostics (SAE J1939-73)
+
+Parse single-frame and multi-frame BAM DM1/DM2/DM12 payloads with zero heap allocations, plus DM5 diagnostic readiness (`DiagnosticReadiness1`):
+
+```rust
+use j1939::diagnostic::{DiagnosticMessage, DiagnosticReadiness1, FailureModeIdentifier};
 
 let dm1 = DiagnosticMessage::try_from_pdu(payload)?;
 let lamps = dm1.lamps();
@@ -96,6 +124,8 @@ for dtc in dm1.active_dtcs() {
     let fmi = FailureModeIdentifier::from(dtc.fmi);
     // Access dtc.spn, fmi.description(), dtc.occurrence_count
 }
+
+let dm5 = DiagnosticReadiness1::try_from_pdu(dm5_payload)?;
 ```
 
 ### Transport Protocol — BAM & Peer-to-Peer RTS/CTS (SAE J1939-21)

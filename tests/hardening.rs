@@ -851,3 +851,257 @@ fn spn_regression_fixes_roundtrip_and_edge_cases() {
     let fields_empty: Vec<&str> = soft_empty.fields().collect();
     assert_eq!(fields_empty, vec![""]);
 }
+
+#[test]
+fn multi_ecu_address_claim_bus_arbitration_and_saturation() {
+    use j1939::{AddressClaimManager, AddressClaimState, NameBuilder};
+
+    let name_high_prio = NameBuilder::default()
+        .identity_number(10)
+        .manufacturer_code(1)
+        .arbitrary_address(false)
+        .build();
+    let name_mid_prio = NameBuilder::default()
+        .identity_number(20)
+        .manufacturer_code(1)
+        .arbitrary_address(true)
+        .build();
+    let name_fixed_low_prio = NameBuilder::default()
+        .identity_number(30)
+        .manufacturer_code(1)
+        .arbitrary_address(false)
+        .build();
+
+    let mut ecus = [
+        AddressClaimManager::new(name_high_prio, 0x80),
+        AddressClaimManager::new(name_mid_prio, 0x80),
+        AddressClaimManager::new(name_fixed_low_prio, 0x80),
+    ];
+
+    // All three ECUs broadcast their initial claim on the shared virtual bus
+    let mut bus: Vec<Frame> = ecus.iter_mut().map(AddressClaimManager::start).collect();
+    let mut idx = 0;
+    while idx < bus.len() {
+        let frame = bus[idx];
+        for ecu in &mut ecus {
+            // Skip self-originated frames with identical NAME
+            if frame.pdu() == ecu.name().to_bytes() {
+                continue;
+            }
+            if let Some(reply) = ecu.on_frame(&frame) {
+                bus.push(reply);
+            }
+        }
+        idx += 1;
+        assert!(bus.len() < 32, "address claim arbitration did not converge");
+    }
+
+    // Advance timer (including u32::MAX saturation check)
+    assert!(ecus[0].tick(u32::MAX));
+    assert!(ecus[1].tick(250));
+    assert!(!ecus[2].tick(250));
+
+    assert_eq!(ecus[0].claimed_address(), Some(0x80));
+    assert_eq!(ecus[1].claimed_address(), Some(0x81));
+    assert_eq!(ecus[2].state(), AddressClaimState::CannotClaim);
+    assert_eq!(ecus[2].claimed_address(), None);
+
+    // Malformed / short AddressClaimed frame must be ignored without panicking
+    let short_ac = FrameBuilder::new(
+        IdBuilder::from_pgn(PGN::AddressClaimed)
+            .sa(0x80)
+            .da(0xFF)
+            .build(),
+    )
+    .copy_from_slice(&[0x01, 0x02])
+    .build();
+    assert!(ecus[0].on_frame(&short_ac).is_none());
+    assert_eq!(ecus[0].claimed_address(), Some(0x80));
+}
+
+#[test]
+fn new_pgns_const_eval_clamping_and_ecuid_edge_cases() {
+    use j1939::slots::precision;
+    use j1939::spn::{ECUIdentificationMessage, WheelSpeedInformationMessage};
+    use j1939::{AddressClaimManager, Signal};
+
+    // Const evaluation of lossless fixed-point precision decoders
+    const CONST_RPM: Signal<u32> = precision::rotational_velocity_milli_rpm([0x00, 0x3E]);
+    const CONST_TEMP: Signal<i32> = precision::temperature_milli_c([0x00, 0x25]);
+    const CONST_VOLT: Signal<u32> = precision::voltage_milli_v([0xE0, 0x01]);
+    const CONST_ALT: Signal<i32> = precision::altitude_mm([0x20, 0x4E]);
+    assert!(CONST_RPM.is_valid());
+    assert!(CONST_TEMP.is_valid());
+    assert!(CONST_VOLT.is_valid());
+    assert!(CONST_ALT.is_valid());
+    assert!(size_of::<AddressClaimManager>() <= 48);
+
+    // EBC2 rejects NaN/Inf and clamps out-of-range finite wheel speeds cleanly
+    for bad in [f32::NAN, -f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let ebc2 = WheelSpeedInformationMessage {
+            front_axle_speed: None,
+            relative_speed_front_left: Some(bad),
+            relative_speed_front_right: Some(bad),
+            relative_speed_rear1_left: Some(bad),
+            relative_speed_rear1_right: Some(bad),
+            relative_speed_rear2_left: Some(bad),
+            relative_speed_rear2_right: Some(bad),
+        };
+        assert_eq!(ebc2.to_pdu(), [PDU_NOT_AVAILABLE; 8]);
+    }
+    let ebc2_extreme = WheelSpeedInformationMessage {
+        front_axle_speed: Some(u16::MAX),
+        relative_speed_front_left: Some(999.0),
+        relative_speed_front_right: Some(-999.0),
+        relative_speed_rear1_left: Some(0.0),
+        relative_speed_rear1_right: None,
+        relative_speed_rear2_left: None,
+        relative_speed_rear2_right: None,
+    };
+    let ebc2_dec =
+        WheelSpeedInformationMessage::try_from_pdu(&ebc2_extreme.to_pdu()).expect("decode EBC2");
+    assert_eq!(ebc2_dec.front_axle_speed, Some(250));
+    assert_eq!(ebc2_dec.relative_speed_front_left, Some(7.8125));
+    assert_eq!(ebc2_dec.relative_speed_front_right, Some(-7.8125));
+
+    // ECUID rejects invalid UTF-8 and ignores trailing garbage after the 5th '*'
+    assert_eq!(
+        ECUIdentificationMessage::try_from_pdu(b"\xFF\xFE*SN*LOC*TYPE*MFR*"),
+        Err(DecodeError::InvalidData)
+    );
+    let ecuid = ECUIdentificationMessage::try_from_pdu(b"PN1*SN2*LOC3*T4*M5*\xFF\xFE\x00")
+        .expect("decode ECUID with trailing padding");
+    assert_eq!(ecuid.part_number, "PN1");
+    assert_eq!(ecuid.manufacturer_name, "M5");
+    assert_ne!(ecuid.to_string(), "");
+}
+
+#[test]
+fn new_pgns_randomized_panic_freedom_and_display() {
+    use j1939::diagnostic::DiagnosticReadiness1;
+    use j1939::spn::{
+        BrakesMessage, ElectronicRetarderController1Message, HighResolutionFuelConsumptionMessage,
+        IdleOperationMessage, ServiceInformationMessage, VehicleWeightMessage,
+        WaterInFuelIndicatorMessage, WheelSpeedInformationMessage,
+    };
+
+    let mut rng = XorShift64(0xCAFE_BABE_1234_5678);
+    let mut buf = [0u8; 32];
+    for len in 0..=32 {
+        rng.fill(&mut buf[..len]);
+        let slice = &buf[..len];
+        if let Ok(m) = IdleOperationMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = BrakesMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = WaterInFuelIndicatorMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = VehicleWeightMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = ElectronicRetarderController1Message::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = WheelSpeedInformationMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = ServiceInformationMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = HighResolutionFuelConsumptionMessage::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        if let Ok(m) = DiagnosticReadiness1::try_from_pdu(slice) {
+            let _ = m.to_pdu();
+            assert_ne!(m.to_string(), "");
+        }
+        let _ = ElectronicEngineController1Message::engine_demand_percent_torque_from_pdu(slice);
+        let _ = ElectronicEngineController1Message::actual_torque_high_res_from_pdu(slice);
+        let _ = ElectronicEngineController2Message::accelerator_pedal_position2_from_pdu(slice);
+        let _ =
+            ElectronicEngineController2Message::actual_max_available_percent_torque_from_pdu(slice);
+        let _ = TankInformation1Message::catalyst_tank_temperature_from_pdu(slice);
+        let _ = TorqueSpeedControl1Message::verify_checksum(Id::new(0x0C00_0003), slice);
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn all_new_types_implement_serde() {
+    use j1939::AddressClaimState;
+    use j1939::diagnostic::DiagnosticReadiness1;
+    use j1939::spn::{
+        BrakesMessage, ECUIdentificationMessage, ElectronicRetarderController1Message,
+        HighResolutionFuelConsumptionMessage, IdleOperationMessage, ServiceInformationMessage,
+        VehicleWeightMessage, WaterInFuelIndicatorMessage, WheelSpeedInformationMessage,
+    };
+
+    fn assert_serde<'de, T: serde::Serialize + serde::Deserialize<'de>>() {}
+
+    assert_serde::<AddressClaimState>();
+    assert_serde::<DiagnosticReadiness1>();
+    assert_serde::<IdleOperationMessage>();
+    assert_serde::<BrakesMessage>();
+    assert_serde::<WaterInFuelIndicatorMessage>();
+    assert_serde::<VehicleWeightMessage>();
+    assert_serde::<ElectronicRetarderController1Message>();
+    assert_serde::<WheelSpeedInformationMessage>();
+    assert_serde::<ServiceInformationMessage>();
+    assert_serde::<HighResolutionFuelConsumptionMessage>();
+    assert_serde::<ECUIdentificationMessage<'_>>();
+}
+
+#[cfg(feature = "defmt")]
+#[test]
+fn all_new_types_implement_defmt_format() {
+    use j1939::diagnostic::{DiagnosticReadiness1, DiagnosticTroubleCode, Message1};
+    use j1939::spn::{
+        BrakesMessage, ECUIdentificationMessage, ElectronicEngineController1Message,
+        ElectronicRetarderController1Message, HighResolutionFuelConsumptionMessage,
+        IdleOperationMessage, ServiceInformationMessage, VehicleWeightMessage,
+        WaterInFuelIndicatorMessage, WheelSpeedInformationMessage,
+    };
+    use j1939::transport::{
+        AbortReason, BroadcastTransportState, ConnectionManagementMessage, PeerTransportState,
+    };
+    use j1939::{AddressClaimState, Signal, SourceAddress};
+
+    fn assert_defmt<T: defmt::Format>() {}
+
+    assert_defmt::<Id>();
+    assert_defmt::<Frame>();
+    assert_defmt::<Name>();
+    assert_defmt::<PGN>();
+    assert_defmt::<SourceAddress>();
+    assert_defmt::<DecodeError>();
+    assert_defmt::<Signal<u32>>();
+    assert_defmt::<AddressClaimState>();
+    assert_defmt::<DiagnosticReadiness1>();
+    assert_defmt::<DiagnosticTroubleCode>();
+    assert_defmt::<Message1>();
+    assert_defmt::<AbortReason>();
+    assert_defmt::<BroadcastTransportState>();
+    assert_defmt::<PeerTransportState>();
+    assert_defmt::<ConnectionManagementMessage>();
+    assert_defmt::<ElectronicEngineController1Message>();
+    assert_defmt::<IdleOperationMessage>();
+    assert_defmt::<BrakesMessage>();
+    assert_defmt::<WaterInFuelIndicatorMessage>();
+    assert_defmt::<VehicleWeightMessage>();
+    assert_defmt::<ElectronicRetarderController1Message>();
+    assert_defmt::<WheelSpeedInformationMessage>();
+    assert_defmt::<ServiceInformationMessage>();
+    assert_defmt::<HighResolutionFuelConsumptionMessage>();
+    assert_defmt::<ECUIdentificationMessage<'_>>();
+}
