@@ -138,7 +138,7 @@ pub mod position_level {
     #[allow(clippy::cast_possible_truncation)]
     pub fn enc(value: Option<u8>) -> u8 {
         value.map_or(crate::PDU_NOT_AVAILABLE, |v| {
-            ((u16::from(v.min(100)) * 5) / 2) as u8
+            (u16::from(v.min(100)) * 5).div_ceil(2) as u8
         })
     }
 }
@@ -159,15 +159,14 @@ pub mod position_level2 {
     }
 }
 
-/// Position/percentage level with `1/bit` resolution (`0..=125`).
+/// Position/percentage level with `1%/bit` resolution (`0..=250%`, e.g. SPN 92 Engine Percent Load).
 pub mod position_level3 {
     pub fn dec(value: u8) -> Option<u8> {
-        let raw = crate::classify_u8(value).ok()?;
-        Some(raw.min(125))
+        crate::classify_u8(value).ok()
     }
 
     pub fn enc(value: Option<u8>) -> u8 {
-        value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(125))
+        value.map_or(crate::PDU_NOT_AVAILABLE, |v| v.min(250))
     }
 }
 

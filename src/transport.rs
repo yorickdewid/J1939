@@ -670,13 +670,11 @@ impl<const N: usize> BroadcastTransport<N> {
                 return; // Truncated DT frame
             }
 
-            let copy_len = data_chunk
-                .len()
-                .min(Self::EFFECTIVE_CAP.saturating_sub(start));
+            let copy_len = data_chunk.len().min(self.data_length.saturating_sub(start));
             let end = start + copy_len;
 
             self.data[start..end].copy_from_slice(&data_chunk[..copy_len]);
-            self.tail = self.tail.max(self.data_length.min(end));
+            self.tail = self.tail.max(end);
             self.mark_packet_received(sequence);
             self.rx_elapsed_ms = 0;
             if self.is_complete() {
@@ -749,6 +747,7 @@ pub struct PeerTransport<const N: usize = DATA_MAX_LENGTH> {
     data_length: usize,
     total_packets: u8,
     max_packets_per_cts: u8,
+    negotiated_max_packets_per_cts: u8,
     max_retransmits: u8,
     retransmit_count: u8,
     highest_seq_sent: u8,
@@ -778,6 +777,7 @@ impl PeerTransport<DATA_MAX_LENGTH> {
             data_length: len,
             total_packets,
             max_packets_per_cts: PDU_NOT_AVAILABLE,
+            negotiated_max_packets_per_cts: PDU_NOT_AVAILABLE,
             max_retransmits: DEFAULT_MAX_RETRANSMITS,
             retransmit_count: 0,
             highest_seq_sent: 0,
@@ -837,6 +837,7 @@ impl<const N: usize> PeerTransport<N> {
             data_length: data.len(),
             total_packets,
             max_packets_per_cts: PDU_NOT_AVAILABLE,
+            negotiated_max_packets_per_cts: PDU_NOT_AVAILABLE,
             max_retransmits: DEFAULT_MAX_RETRANSMITS,
             retransmit_count: 0,
             highest_seq_sent: 0,
@@ -862,6 +863,7 @@ impl<const N: usize> PeerTransport<N> {
             data_length: 0,
             total_packets: 0,
             max_packets_per_cts: PDU_NOT_AVAILABLE,
+            negotiated_max_packets_per_cts: PDU_NOT_AVAILABLE,
             max_retransmits: DEFAULT_MAX_RETRANSMITS,
             retransmit_count: 0,
             highest_seq_sent: 0,
@@ -898,6 +900,7 @@ impl<const N: usize> PeerTransport<N> {
             self.total_packets = 0;
             self.pgn = PGN::Other(0);
         }
+        self.negotiated_max_packets_per_cts = self.max_packets_per_cts;
         self.retransmit_count = 0;
         self.highest_seq_sent = 0;
         self.next_seq = 1;
@@ -1129,10 +1132,10 @@ impl<const N: usize> PeerTransport<N> {
                     return Some(self.abort_frame(AbortReason::BadSequence));
                 }
                 if next_packet_number <= self.highest_seq_sent {
-                    self.retransmit_count = self.retransmit_count.saturating_add(1);
-                    if self.retransmit_count > self.max_retransmits {
+                    if self.retransmit_count >= self.max_retransmits {
                         return Some(self.abort_frame(AbortReason::MaxRetransmit));
                     }
+                    self.retransmit_count += 1;
                 }
                 self.next_seq = next_packet_number;
                 self.window_remaining = packets_to_send.min(self.max_packets_per_cts);
@@ -1205,9 +1208,10 @@ impl<const N: usize> PeerTransport<N> {
                 } else {
                     max_packets_per_cts
                 };
+                self.negotiated_max_packets_per_cts =
+                    self.max_packets_per_cts.min(sender_cap).max(1);
                 let window = self
-                    .max_packets_per_cts
-                    .min(sender_cap)
+                    .negotiated_max_packets_per_cts
                     .min(total_packets)
                     .max(1);
                 self.window_remaining = window;
@@ -1287,7 +1291,7 @@ impl<const N: usize> PeerTransport<N> {
                 .total_packets
                 .saturating_sub(self.next_seq)
                 .saturating_add(1);
-            let window = self.max_packets_per_cts.min(remaining).max(1);
+            let window = self.negotiated_max_packets_per_cts.min(remaining).max(1);
             self.window_remaining = window;
             self.awaiting_window_start = true;
             return Some(

@@ -66,11 +66,11 @@ impl TimeDate {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn to_pdu(&self) -> [u8; 8] {
         [
-            (self.second.min(63) * 4) as u8,
-            self.minute.min(255) as u8,
-            self.hour.min(255) as u8,
-            self.month.min(255) as u8,
-            (self.day.min(63) * 4) as u8,
+            (self.second.min(59) * 4) as u8,
+            self.minute.min(59) as u8,
+            self.hour.min(23) as u8,
+            self.month.min(12) as u8,
+            (self.day.min(31) * 4) as u8,
             (self.year.clamp(1985, 2235) - 1985) as u8,
             slots::minute_offset::enc(self.local_minute_offset),
             slots::hour_offset::enc(self.local_hour_offset),
@@ -183,7 +183,8 @@ impl EngineTorqueMode {
             Some(Self::HighSpeedGovernor) => 0b1001,
             Some(Self::BrakingSystem) => 0b1010,
             Some(Self::RemoteAccelerator) => 0b1011,
-            Some(Self::Other) | None => 0b1111,
+            Some(Self::Other) => 0b1110,
+            None => 0b1111,
         }
     }
 }
@@ -1724,7 +1725,7 @@ impl core::fmt::Display for FanDriveMessage {
             f,
             "Estimated percent fan speed: {}%; Fan drive state: {:?}; Fan speed: {} RPM",
             self.estimated_percent_fan_speed.unwrap_or(0),
-            self.fan_drive_state.unwrap_or(FanDriveState::FanOff),
+            self.fan_drive_state,
             self.fan_speed.unwrap_or(0)
         )
     }
@@ -3413,14 +3414,16 @@ impl<'a> ComponentIdentificationMessage<'a> {
     /// # Errors
     /// Returns [`DecodeError::InvalidData`] if any field is not valid UTF-8.
     pub fn try_from_pdu(pdu: &'a [u8]) -> Result<Self, DecodeError> {
-        let trimmed = strip_trailing_padding(pdu);
-        let text = core::str::from_utf8(trimmed).map_err(|_| DecodeError::InvalidData)?;
-        let mut parts = text.split('*');
+        let mut parts = pdu.split(|&b| b == crate::FIELD_DELIMITER);
+        let mut next_field = || -> Result<&'a str, DecodeError> {
+            let raw = parts.next().unwrap_or(&[]);
+            core::str::from_utf8(strip_trailing_padding(raw)).map_err(|_| DecodeError::InvalidData)
+        };
         Ok(Self {
-            make: parts.next().unwrap_or(""),
-            model: parts.next().unwrap_or(""),
-            serial_number: parts.next().unwrap_or(""),
-            unit_number: parts.next().unwrap_or(""),
+            make: next_field()?,
+            model: next_field()?,
+            serial_number: next_field()?,
+            unit_number: next_field()?,
         })
     }
 
@@ -3506,7 +3509,7 @@ impl<'a> SoftwareIdentificationMessage<'a> {
         let source = if count == 0 || self.raw_fields.is_empty() {
             None
         } else {
-            Some(self.raw_fields)
+            Some(self.raw_fields.strip_suffix('*').unwrap_or(self.raw_fields))
         };
         source.into_iter().flat_map(|s| s.split('*')).take(count)
     }

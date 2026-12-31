@@ -637,3 +637,217 @@ fn peer_transport_completes_255_packet_and_254_packet_transfers() {
         assert_eq!(receiver.data(), payload.as_slice());
     }
 }
+
+#[test]
+fn peer_transport_asymmetric_cts_window_completes() {
+    let payload: Vec<u8> = (0..70u8).collect(); // 10 packets
+    let mut sender = PeerTransport::new_sender(0x10, 0x20, PGN::ProprietaryA, &payload)
+        .with_max_packets_per_cts(3);
+    // Receiver has larger default CTS window (255) than sender (3).
+    let mut receiver = PeerTransport::new_receiver(0x20, 0x10);
+
+    let rts = sender.rts_frame();
+    let mut reply = receiver.on_frame(&rts);
+    let mut completed = false;
+
+    for _ in 0..20 {
+        if let Some(cm) = reply.take()
+            && let Some(abort) = sender.on_frame(&cm)
+        {
+            receiver.on_frame(&abort);
+            break;
+        }
+        while let Some(dt) = sender.next_data_frame() {
+            if let Some(cm) = receiver.on_frame(&dt) {
+                reply = Some(cm);
+                break;
+            }
+        }
+        if sender.is_complete() && receiver.is_complete() {
+            completed = true;
+            break;
+        }
+    }
+
+    assert!(completed, "asymmetric CTS window transfer stalled");
+    assert_eq!(sender.state(), PeerTransportState::Completed);
+    assert_eq!(receiver.state(), PeerTransportState::Completed);
+    assert_eq!(receiver.data(), payload.as_slice());
+}
+
+#[test]
+fn peer_transport_max_retransmits_u8_max_aborts() {
+    let mut tx =
+        PeerTransport::<32>::try_new_sender(0x10, 0x20, PGN::VehicleIdentification, &[0x42; 14])
+            .expect("valid sender")
+            .with_max_retransmits(u8::MAX);
+    let _ = tx.rts_frame();
+
+    let cts = cm_frame(
+        0x20,
+        0x10,
+        ConnectionManagementMessage::ClearToSend {
+            packets_to_send: 1,
+            next_packet_number: 1,
+            pgn: PGN::VehicleIdentification,
+        },
+    );
+
+    // Initial transmission of packet 1
+    assert!(tx.on_frame(&cts).is_none());
+    assert!(tx.next_data_frame().is_some());
+
+    // 255 retransmissions allowed
+    for _ in 0..usize::from(u8::MAX) {
+        assert!(tx.on_frame(&cts).is_none());
+        assert!(tx.next_data_frame().is_some());
+    }
+
+    // 256th retransmission must abort rather than saturate forever
+    let _ = tx.on_frame(&cts).expect("MaxRetransmit abort");
+    assert_eq!(
+        tx.state(),
+        PeerTransportState::Aborted(AbortReason::MaxRetransmit)
+    );
+}
+
+#[test]
+fn frame_and_name_eq_hash_ord_invariants() {
+    use core::cmp::Ordering;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of<T: Hash>(value: &T) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    let id = Id::new(0x18EA_FF00);
+    let trimmed = FrameBuilder::new(id)
+        .copy_from_slice(&[1, 2, 3, 4])
+        .set_len(2)
+        .build();
+    let short = FrameBuilder::new(id).copy_from_slice(&[1, 2]).build();
+    assert_eq!(trimmed, short);
+    assert_eq!(hash_of(&trimmed), hash_of(&short));
+
+    // Expanding back after set_len(2) must not resurrect stale bytes [3, 4]
+    let expanded = FrameBuilder::new(id)
+        .copy_from_slice(&[1, 2, 3, 4])
+        .set_len(2)
+        .set_len(4)
+        .build();
+    assert_eq!(
+        expanded.pdu(),
+        &[1, 2, PDU_NOT_AVAILABLE, PDU_NOT_AVAILABLE]
+    );
+
+    // Name Eq, Hash, and Ord must agree even with unmasked upper bits
+    let canonical = Name::from_u64(0);
+    let unmasked = Name {
+        identity_number: 1 << 21,
+        manufacturer_code: 1 << 11,
+        function_instance: 1 << 5,
+        ecu_instance: 1 << 3,
+        function: 0,
+        vehicle_system: 1 << 7,
+        vehicle_system_instance: 1 << 4,
+        industry_group: 1 << 3,
+        arbitrary_address: false,
+    };
+    assert_eq!(canonical.cmp(&unmasked), Ordering::Equal);
+    assert_eq!(canonical, unmasked);
+    assert_eq!(hash_of(&canonical), hash_of(&unmasked));
+}
+
+#[test]
+fn spn_regression_fixes_roundtrip_and_edge_cases() {
+    use j1939::spn::EngineTorqueMode;
+
+    // EngineTorqueMode::Other must not encode as 0b1111 (Not Available)
+    let eec1 = ElectronicEngineController1Message {
+        engine_torque_mode: Some(EngineTorqueMode::Other),
+        driver_demand: Some(50),
+        actual_engine: Some(45),
+        rpm: Some(1200),
+        source_addr: Some(0x00),
+        starter_mode: None,
+    };
+    let eec1_dec =
+        ElectronicEngineController1Message::try_from_pdu(&eec1.to_pdu()).expect("decode EEC1");
+    assert_eq!(eec1_dec.engine_torque_mode, Some(EngineTorqueMode::Other));
+
+    // Every percentage 0..=100 (including odd percentages) must round-trip losslessly
+    for pct in 0..=100u8 {
+        let cab = CabIlluminationMessage {
+            illumination_brightness_percent: Some(pct),
+        };
+        let dec = CabIlluminationMessage::try_from_pdu(&cab.to_pdu()).expect("decode CL");
+        assert_eq!(dec.illumination_brightness_percent, Some(pct));
+    }
+
+    // EEC2 percent load supports full SAE J1939-71 SPN 92 range 0..=250%
+    let eec2 = ElectronicEngineController2Message {
+        accelerator_pedal1_low_idle_switch: None,
+        accelerator_pedal_kickdown_switch: None,
+        road_speed_limit_status: None,
+        accelerator_pedal_position1: Some(75),
+        percent_load_at_current_speed: Some(180),
+        remote_accelerator_pedal_position: Some(99),
+    };
+    let eec2_dec =
+        ElectronicEngineController2Message::try_from_pdu(&eec2.to_pdu()).expect("decode EEC2");
+    assert_eq!(eec2_dec.accelerator_pedal_position1, Some(75));
+    assert_eq!(eec2_dec.percent_load_at_current_speed, Some(180));
+    assert_eq!(eec2_dec.remote_accelerator_pedal_position, Some(99));
+
+    // TimeDate::to_pdu clamps out-of-range fields inside valid J1939 bytes (never 0xFB..=0xFF)
+    let td = TimeDate {
+        year: 3000,
+        month: 99,
+        day: 99,
+        hour: 99,
+        minute: 99,
+        second: 99,
+        local_minute_offset: None,
+        local_hour_offset: None,
+    };
+    let td_pdu = td.to_pdu();
+    for &b in &td_pdu[..6] {
+        assert!(
+            b <= 0xFA,
+            "TimeDate byte {b:#X} leaked into indicator range"
+        );
+    }
+
+    // FanDriveMessage Display must show None when state is unavailable
+    let fd = FanDriveMessage {
+        estimated_percent_fan_speed: None,
+        fan_drive_state: None,
+        fan_speed: None,
+    };
+    assert!(fd.to_string().contains("Fan drive state: None"));
+
+    // CI ignores non-UTF-8 garbage after the 4th '*' delimiter
+    let ci_pdu = b"CMMNS*ISX15*SN1*U1*\xFF\x00\xFE";
+    let ci = ComponentIdentificationMessage::try_from_pdu(ci_pdu).expect("decode CI");
+    assert_eq!(ci.make, "CMMNS");
+    assert_eq!(ci.model, "ISX15");
+    assert_eq!(ci.serial_number, "SN1");
+    assert_eq!(ci.unit_number, "U1");
+
+    // SOFT does not produce a phantom trailing empty field when count > present or 0xFF
+    let soft_over = SoftwareIdentificationMessage::try_from_pdu(b"\x03SW1*SW2*").expect("SOFT");
+    let fields_over: Vec<&str> = soft_over.fields().collect();
+    assert_eq!(fields_over, vec!["SW1", "SW2"]);
+
+    let soft_na = SoftwareIdentificationMessage::try_from_pdu(b"\xFFSW1*").expect("SOFT N/A");
+    let fields_na: Vec<&str> = soft_na.fields().collect();
+    assert_eq!(fields_na, vec!["SW1"]);
+
+    // Genuine empty fields are preserved
+    let soft_empty = SoftwareIdentificationMessage::try_from_pdu(b"\x01*").expect("SOFT empty");
+    let fields_empty: Vec<&str> = soft_empty.fields().collect();
+    assert_eq!(fields_empty, vec![""]);
+}
