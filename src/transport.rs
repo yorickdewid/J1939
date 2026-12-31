@@ -1064,10 +1064,13 @@ impl<const N: usize> PeerTransport<N> {
         let chunk = &self.data[start..end];
         payload[1..=chunk.len()].copy_from_slice(chunk);
 
+        // Compare the sent sequence directly: with 255 packets `next_seq` is a `u8` and
+        // saturates at 255, so `next_seq > total_packets` would never become true.
+        let is_last_packet = seq >= self.total_packets;
         self.highest_seq_sent = self.highest_seq_sent.max(seq);
         self.next_seq = self.next_seq.saturating_add(1);
         self.window_remaining -= 1;
-        if self.window_remaining == 0 || self.next_seq > self.total_packets {
+        if self.window_remaining == 0 || is_last_packet || self.next_seq > self.total_packets {
             self.state = PeerTransportState::WaitingForCts;
             self.elapsed_ms = 0;
         }
@@ -1258,12 +1261,15 @@ impl<const N: usize> PeerTransport<N> {
         let copy_len = end.saturating_sub(start);
         self.data[start..end].copy_from_slice(&chunk[..copy_len]);
 
+        // `next_seq` is a `u8`; on a full 255-packet message it saturates at 255 instead of
+        // becoming 256, so check the received sequence number as well.
+        let is_last_packet = seq >= self.total_packets;
         self.next_seq = self.next_seq.saturating_add(1);
         self.window_remaining = self.window_remaining.saturating_sub(1);
         self.awaiting_window_start = false;
         self.elapsed_ms = 0;
 
-        if self.next_seq > self.total_packets {
+        if is_last_packet || self.next_seq > self.total_packets {
             self.state = PeerTransportState::Completed;
             #[allow(clippy::cast_possible_truncation)]
             let message_size = self.data_length as u16;

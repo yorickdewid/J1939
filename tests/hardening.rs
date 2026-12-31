@@ -592,3 +592,48 @@ fn peer_transport_sender_timeouts_retransmit_and_reset() {
         PeerTransportState::Aborted(AbortReason::MaxRetransmit)
     );
 }
+
+#[test]
+fn peer_transport_completes_255_packet_and_254_packet_transfers() {
+    use j1939::transport::DATA_MAX_LENGTH;
+
+    for payload_len in [254 * 7, DATA_MAX_LENGTH] {
+        let payload: Vec<u8> = (0..payload_len)
+            .map(|i| u8::try_from(i % 251).unwrap_or(0))
+            .collect();
+        let mut sender = PeerTransport::new_sender(0x10, 0x20, PGN::ProprietaryA, &payload)
+            .with_max_packets_per_cts(255);
+        let mut receiver = PeerTransport::new_receiver(0x20, 0x10).with_max_packets_per_cts(255);
+
+        let rts = sender.rts_frame();
+        let mut reply = receiver.on_frame(&rts);
+        let mut completed = false;
+
+        for _ in 0..20 {
+            if let Some(cm) = reply.take() {
+                if let Some(abort) = sender.on_frame(&cm) {
+                    receiver.on_frame(&abort);
+                    break;
+                }
+            }
+            while let Some(dt) = sender.next_data_frame() {
+                if let Some(cm) = receiver.on_frame(&dt) {
+                    reply = Some(cm);
+                    break;
+                }
+            }
+            if sender.is_complete() && receiver.is_complete() {
+                completed = true;
+                break;
+            }
+        }
+
+        assert!(
+            completed,
+            "transfer of {payload_len} bytes did not complete"
+        );
+        assert_eq!(sender.state(), PeerTransportState::Completed);
+        assert_eq!(receiver.state(), PeerTransportState::Completed);
+        assert_eq!(receiver.data(), payload.as_slice());
+    }
+}
