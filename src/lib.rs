@@ -1,5 +1,56 @@
+//! A `#![no_std]`, zero-allocation, `#![deny(unsafe_code)]` Rust crate for the SAE J1939
+//! automotive and heavy-duty CAN protocol.
+//!
+//! # Quick Start
+//!
+//! ```
+//! use j1939::{Frame, Id, PGN};
+//! use j1939::spn::ElectronicEngineController1Message;
+//!
+//! let id = Id::try_new(0x0CF0_0400).expect("valid 29-bit CAN ID");
+//! let frame = Frame::try_from_slice(id, &[0xF0, 0x7D, 0x7D, 0x80, 0x19, 0x00, 0xF0, 0xFF])
+//!     .expect("valid 8-byte frame");
+//!
+//! assert_eq!(frame.id().pgn(), PGN::ElectronicEngineController1);
+//! let eec1 = ElectronicEngineController1Message::try_from_pdu(frame.pdu())
+//!     .expect("valid EEC1 PDU");
+//! assert_eq!(eec1.rpm, Some(816));
+//! ```
+//!
+//! # Address Claiming (SAE J1939-81)
+//!
+//! ```
+//! use j1939::{AddressClaimManager, NameBuilder};
+//!
+//! let name = NameBuilder::default()
+//!     .identity_number(42)
+//!     .manufacturer_code(100)
+//!     .arbitrary_address(true)
+//!     .build();
+//!
+//! let mut mgr = AddressClaimManager::new(name, 0x80);
+//! let _initial_claim = mgr.start();
+//! assert!(mgr.tick(250));
+//! assert_eq!(mgr.claimed_address(), Some(0x80));
+//! ```
+//!
+//! # Lossless Fixed-Point Decoding
+//!
+//! ```
+//! use j1939::{Signal, slots::precision};
+//!
+//! // 1500.375 RPM = raw 12003 (0.125 rpm/bit)
+//! assert_eq!(
+//!     precision::rotational_velocity_milli_rpm(12_003u16.to_le_bytes()),
+//!     Signal::Valid(1_500_375)
+//! );
+//! assert_eq!(
+//!     precision::rotational_velocity_milli_rpm([0x00, 0xFE]),
+//!     Signal::Error
+//! );
+//! ```
+
 #![deny(unsafe_code)]
-#![deny(warnings)]
 #![no_std]
 
 pub mod address_claim;

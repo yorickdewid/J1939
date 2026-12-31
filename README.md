@@ -1,7 +1,9 @@
 # J1939
 
 [![Rust](https://github.com/yorickdewid/J1939/actions/workflows/rust.yml/badge.svg)](https://github.com/yorickdewid/J1939/actions/workflows/rust.yml)
-[![](https://img.shields.io/crates/v/j1939.svg)](https://crates.io/crates/j1939)
+[![crates.io](https://img.shields.io/crates/v/j1939.svg)](https://crates.io/crates/j1939)
+[![docs.rs](https://docs.rs/j1939/badge.svg)](https://docs.rs/j1939)
+![MSRV 1.85+](https://img.shields.io/badge/MSRV-1.85+-blue.svg)
 
 A `#![no_std]`, zero-allocation, `#![deny(unsafe_code)]` Rust crate for the SAE J1939 automotive protocol, designed and hardened for embedded controllers and MCUs.
 
